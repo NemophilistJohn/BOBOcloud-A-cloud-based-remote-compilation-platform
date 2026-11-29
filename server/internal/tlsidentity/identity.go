@@ -219,7 +219,7 @@ func (i *Identity) Renew(now time.Time) error {
 		return nil
 	}
 	old := i.current.Load()
-	if old != nil && valid(old.Leaf, now) == nil && (old.Leaf.NotAfter.Sub(now) > RenewBefore || !old.Leaf.NotAfter.Before(i.issuer.NotAfter)) {
+	if old != nil && string(old.Leaf.RawSubject) != string(old.Leaf.RawIssuer) && valid(old.Leaf, now) == nil && (old.Leaf.NotAfter.Sub(now) > RenewBefore || !old.Leaf.NotAfter.Before(i.issuer.NotAfter)) {
 		return nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -234,7 +234,7 @@ func (i *Identity) Renew(now time.Time) error {
 	if until.After(i.issuer.NotAfter) {
 		until = i.issuer.NotAfter
 	}
-	leaf := &x509.Certificate{SerialNumber: n, Subject: pkix.Name{CommonName: i.host}, NotBefore: now.Add(-5 * time.Minute), NotAfter: until,
+	leaf := &x509.Certificate{SerialNumber: n, Subject: pkix.Name{CommonName: i.host, OrganizationalUnit: []string{"BOBOCLOUD serving certificate"}}, NotBefore: now.Add(-5 * time.Minute), NotAfter: until,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	// Retain configured aliases as well as the enrollment endpoint. Rotation
 	// must not strand clients using another SAN of the same pinned identity.
