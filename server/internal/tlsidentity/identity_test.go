@@ -61,7 +61,7 @@ func TestRenewalKeepsIdentityAndOfflineTrust(t *testing.T) {
 	rootBefore, _ := os.ReadFile(cp)
 	keyBefore, _ := os.ReadFile(kp)
 	first := i.current.Load()
-	if string(first.Leaf.RawSubject) == string(first.Leaf.RawIssuer) {
+	if first.Leaf.Subject.String() == first.Leaf.Issuer.String() {
 		t.Fatal("serving leaf must be distinguishable from the self-issued identity by OpenSSL")
 	}
 	roots := x509.NewCertPool()

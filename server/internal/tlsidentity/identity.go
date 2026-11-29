@@ -219,7 +219,7 @@ func (i *Identity) Renew(now time.Time) error {
 		return nil
 	}
 	old := i.current.Load()
-	if old != nil && string(old.Leaf.RawSubject) != string(old.Leaf.RawIssuer) && valid(old.Leaf, now) == nil && (old.Leaf.NotAfter.Sub(now) > RenewBefore || !old.Leaf.NotAfter.Before(i.issuer.NotAfter)) {
+	if old != nil && old.Leaf.Subject.String() != old.Leaf.Issuer.String() && valid(old.Leaf, now) == nil && (old.Leaf.NotAfter.Sub(now) > RenewBefore || !old.Leaf.NotAfter.Before(i.issuer.NotAfter)) {
 		return nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
