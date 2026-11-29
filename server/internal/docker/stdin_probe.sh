@@ -7,7 +7,7 @@ reads_input() {
   for task in "$1"/task/*; do
     IFS= read -r where < "$task/wchan" || :
     case "$where" in
-      pipe_read|pipe_wait*)
+      *pipe_read|pipe_wait*)
         # A process can be reading an unrelated pipeline. Accept the wait
         # only if its sole readable pipe is the inherited stdin.
         [ "$(readlink "$task/fd/0")" = "$stdin" ] || continue

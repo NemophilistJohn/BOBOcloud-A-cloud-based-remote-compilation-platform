@@ -104,7 +104,7 @@ func epollReadsStdin(task, descriptor, stdin string) bool {
 func readsStdinByWaitChannel(task, stdin string) bool {
 	raw, _ := os.ReadFile(task + "/wchan")
 	wait := strings.TrimSpace(string(raw))
-	pipe := wait == "pipe_read" || strings.HasPrefix(wait, "pipe_wait")
+	pipe := strings.HasSuffix(wait, "pipe_read") || strings.HasPrefix(wait, "pipe_wait")
 	epoll := strings.Contains(wait, "ep_poll") || strings.Contains(wait, "epoll")
 	if !pipe && !epoll {
 		return false

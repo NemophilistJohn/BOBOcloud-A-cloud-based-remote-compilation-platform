@@ -23,7 +23,7 @@ func TestContainerInputDemand(t *testing.T) {
 	}
 	base, stop := context.WithTimeout(context.Background(), 55*time.Second)
 	defer stop()
-	raw, err := exec.CommandContext(base, "docker", "run", "--pull=never", "-d", "--network=none", "--user=10001:10001", "--cap-drop=ALL", "--read-only", "--tmpfs=/tmp:rw,exec,mode=1777,size=32m", image, "sleep", "30").CombinedOutput()
+	raw, err := exec.CommandContext(base, "docker", "run", "--pull=never", "-d", "--network=none", "--user=10001:10001", "--cap-drop=ALL", "--read-only", "--tmpfs=/tmp:rw,exec,mode=1777,size=32m", image, "sleep", "65").CombinedOutput()
 	if err != nil {
 		t.Fatalf("start container: %v %s", err, raw)
 	}
@@ -48,7 +48,7 @@ func TestContainerInputDemand(t *testing.T) {
 		}
 	}, cancel)
 	writer := session.NewWebSocketWriter(session.NewBroadcastRunChannel("test", func(event any) bool { t.Logf("process event: %v", event); return true }), 1024)
-	program := []string{"sh", "-c", "echo start; sleep 1; read a; read b; echo \"$a:$b\""}
+	program := []string{"sh", "-c", "echo start; sleep 1; a=$(head -n 1); b=$(head -n 1); echo \"$a:$b\""}
 	switch os.Getenv("BOBO_TEST_INPUT_LANGUAGE") {
 	case "python":
 		program = []string{"python3", "-c", "import time; print('start',flush=True); time.sleep(1); print(input()+':'+input())"}

@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/model"
 	"bobocloud-server/internal/ringbuffer"
+	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/session"
 	"bobocloud-server/internal/streamoutput"
 )
@@ -176,6 +176,14 @@ func observeContainerInput(ctx context.Context, containerID, marker string) {
 		return
 	}
 	root := "/proc/" + strconv.Itoa(pid)
+	if _, err := os.ReadFile(root + "/syscall"); err == nil {
+		// A host observer that can read syscall arguments can identify the exact
+		// read descriptor, including in runtimes without shell utilities.
+		stop := runinput.Watch(ctx, runinput.ProcessProbe(pid))
+		<-ctx.Done()
+		stop()
+		return
+	}
 	raw, err := os.ReadFile(root + "/status")
 	if err != nil {
 		return
