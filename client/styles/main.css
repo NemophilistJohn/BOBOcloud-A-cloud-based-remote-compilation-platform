@@ -431,13 +431,14 @@ html, body {
 .run-transcript { min-width: 0; overflow-wrap: anywhere; }
 .run-phase-container { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-phase-container:has(#stdin-countdown:not([hidden])) #run-summary-phase { display: none; }
-.run-transcript:has(.stdin-input-row:not([style*="none"])) #run-log > [data-open-fragment="true"]:last-child { white-space: normal; white-space-collapse: preserve-spaces; }
 .stdin-input-row input {
-  width: min(28ch, 95%); box-sizing: border-box; vertical-align: baseline;
-  background: #171717; color: #fafafa; border: 1px solid #777; border-radius: 2px;
-  font: inherit; line-height: inherit; padding: 0 4px; animation: none; transition: none;
+  field-sizing: content; width: auto; min-width: 1ch; max-width: 100%; box-sizing: border-box; vertical-align: baseline;
+  background: transparent; color: inherit; caret-color: currentColor;
+  border: 0; border-radius: 0; outline: 0; box-shadow: none; appearance: none;
+  font: inherit; line-height: inherit; padding: 0; margin: 0; animation: none; transition: none;
 }
-#stdin-manual { align-self: flex-start; margin-top: 4px; font: inherit; background: transparent; color: var(--text-secondary); border: 0; cursor: pointer; }
+.stdin-input-row input:focus { outline: 0; border: 0; box-shadow: none; }
+#stdin-manual:disabled { opacity: 0.4; cursor: default; }
 /* ---- status bar ---- */
 #statusbar {
   grid-column: 1 / -1; grid-row: 6;

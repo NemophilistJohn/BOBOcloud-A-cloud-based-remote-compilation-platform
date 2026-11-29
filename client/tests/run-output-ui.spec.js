@@ -219,3 +219,60 @@ test('stream fragments preserve long lines and carriage-return progress in the r
     await fs.promises.rm(sandbox, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   }
 });
+
+
+test('stdin is borderless at the output cursor and Enter echoes into the prompt', async () => {
+  test.setTimeout(60000);
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'bobo-stdin-cursor-ui-'));
+  let fixture;
+  try {
+    fixture = await launch(sandbox);
+    const { page } = fixture;
+    await page.evaluate(() => {
+      BOBO.switchToPanel('output');
+      BOBO.clearRunOutput();
+      BOBO.runOutput.begin({ target: 'input.py' });
+      BOBO.updateRunOutput('Name: ', { streamFragment: true, streamKey: 'stdout:run:python', stage: 'run:python' });
+    });
+    const input = page.locator('#stdin-input');
+    await expect(input).toBeHidden();
+    await expect(page.locator('#stdin-manual')).toBeDisabled();
+    await expect(page.locator('#run-log')).toContainText('Name: ');
+    await page.evaluate(() => {
+      window.__stdinLines = [];
+      BOBO.runner.showStdinInput((data, id) => { window.__stdinLines.push({data, id}); return true; }, 1, 40000);
+    });
+    await expect(input).toBeVisible();
+    await expect(input).toBeFocused();
+    await input.fill('Alice');
+    const geometry = await input.evaluate(node => {
+      const style = getComputedStyle(node), rect = node.getBoundingClientRect();
+      const prompt = document.querySelector('#run-log [data-open-fragment]');
+      const text = document.createRange(); text.selectNodeContents(prompt);
+      const promptRect = text.getBoundingClientRect();
+      return { border: style.borderWidth, background: style.backgroundColor, outline: style.outlineWidth,
+        shadow: style.boxShadow, inputY: rect.y, promptY: promptRect.y, gap: rect.x - promptRect.right };
+    });
+    expect(geometry.border).toBe('0px');
+    expect(geometry.outline).toBe('0px');
+    expect(geometry.shadow).toBe('none');
+    expect(geometry.background).toBe('rgba(0, 0, 0, 0)');
+    expect(Math.abs(geometry.inputY - geometry.promptY)).toBeLessThan(5);
+    expect(Math.abs(geometry.gap)).toBeLessThan(5);
+    await page.screenshot({path:path.join(os.tmpdir(),'bobocloud-stdin-editing.png')});
+    await input.press('Enter');
+    await expect(input).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.__stdinLines)).toEqual([{data:'Alice\n',id:1}]);
+    await expect(page.locator('#run-log')).toContainText('Name: Alice');
+    await page.evaluate(() => {
+      BOBO.updateRunOutput('hallo world', {streamFragment:true,streamKey:'stdout:run:python',stage:'run:python',append:true,newline:true});
+      BOBO.runOutput.finish({success:true,returnCode:0});
+    });
+    await expect(page.locator('#run-log')).toContainText('hallo world');
+    await expect(input).toBeHidden();
+    await page.screenshot({path:path.join(os.tmpdir(),'bobocloud-stdin-borderless.png')});
+  } finally {
+    if (fixture) await stop(fixture.app);
+    await fs.promises.rm(sandbox, { recursive: true, force: true, maxRetries:20, retryDelay:200 });
+  }
+});

@@ -184,6 +184,11 @@ func observeContainerInput(ctx context.Context, containerID, marker string) {
 		stop()
 		return
 	}
+	observeNamespaceInput(ctx, containerID, root, w)
+}
+
+func observeNamespaceInput(ctx context.Context, containerID, root string, w *runinput.Wait) {
+	defer w.Observe(false)
 	raw, err := os.ReadFile(root + "/status")
 	if err != nil {
 		return

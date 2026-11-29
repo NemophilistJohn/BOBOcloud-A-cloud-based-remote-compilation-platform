@@ -12,6 +12,8 @@ export interface ServerCommOutputUpdateOptionsDto {
   readonly kind?: ServerCommOutputKind;
   readonly stage?: string;
   readonly raw?: string;
+  /** Echo a submitted line into an unfinished stdout prompt when present. */
+  readonly inputEcho?: boolean;
   readonly streamFragment?: boolean;
   readonly streamKey?: string;
   readonly append?: boolean;

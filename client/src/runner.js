@@ -1456,7 +1456,7 @@
   function enableManualInput(socket, runId) {
     var button = document.getElementById('stdin-manual');
     if (!button) return;
-    button.hidden = false;
+    button.disabled = false;
     button.onclick = function() { showStdinInput(socketInput(socket, runId), 0, 0); };
   }
 
@@ -1493,7 +1493,7 @@
       e.preventDefault();
       try {
         if (!send(input.value + '\n', waitId)) return;
-        BOBO.updateRunOutput(input.value);
+        BOBO.updateRunOutput(input.value, { inputEcho: true });
         hideStdinInput();
         if (S.activeRunSocket) enableManualInput(S.activeRunSocket, S.activeRunId);
       } catch (err) { BOBO.updateRunOutput(err.message); }
@@ -1513,7 +1513,7 @@
     if (row) row.style.display = 'none';
     if (input) input.onkeydown = null;
     if (notice) notice.hidden = true;
-    if (button) { button.hidden = true; button.onclick = null; }
+    if (button) { button.disabled = true; button.onclick = null; }
   }
 
   // ──── Server settings ────

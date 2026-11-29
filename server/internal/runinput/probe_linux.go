@@ -69,33 +69,8 @@ func readsStdin(task, stdin string) bool {
 	if number == unix.SYS_READ || number == unix.SYS_READV {
 		return target == stdin
 	}
-	// libuv and Go can register a nonblocking stdin pipe with epoll.
-	if target != "anon_inode:[eventpoll]" {
-		return false
-	}
-	where, _ := os.ReadFile(task + "/wchan")
-	if !strings.Contains(string(where), "ep_") && !strings.Contains(string(where), "epoll") {
-		return false
-	}
-	return epollReadsStdin(task, descriptor, stdin)
-}
-
-func epollReadsStdin(task, descriptor, stdin string) bool {
-	info, _ := os.ReadFile(task + "/fdinfo/" + descriptor)
-	for _, line := range strings.Split(string(info), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 4 || fields[0] != "tfd:" || fields[2] != "events:" {
-			continue
-		}
-		events, _ := strconv.ParseUint(fields[3], 16, 32)
-		if events&unix.EPOLLIN == 0 {
-			continue
-		}
-		watched, _ := os.Readlink(task + "/fd/" + fields[1])
-		if watched == stdin {
-			return true
-		}
-	}
+	// epoll interest in stdin does not prove that the application needs a
+	// user's response. Event loops can keep an idle listener registered.
 	return false
 }
 
@@ -104,9 +79,8 @@ func epollReadsStdin(task, descriptor, stdin string) bool {
 func readsStdinByWaitChannel(task, stdin string) bool {
 	raw, _ := os.ReadFile(task + "/wchan")
 	wait := strings.TrimSpace(string(raw))
-	pipe := strings.HasSuffix(wait, "pipe_read") || strings.HasPrefix(wait, "pipe_wait")
-	epoll := strings.Contains(wait, "ep_poll") || strings.Contains(wait, "epoll")
-	if !pipe && !epoll {
+	pipe := strings.HasSuffix(wait, "pipe_read")
+	if !pipe {
 		return false
 	}
 	descriptors, err := os.ReadDir(task + "/fd")
@@ -120,10 +94,7 @@ func readsStdinByWaitChannel(task, stdin string) bool {
 		if err != nil {
 			continue
 		}
-		if epoll && target == "anon_inode:[eventpoll]" && epollReadsStdin(task, id, stdin) {
-			return true
-		}
-		if !pipe || !strings.HasPrefix(target, "pipe:[") {
+		if !strings.HasPrefix(target, "pipe:[") {
 			continue
 		}
 		info, _ := os.ReadFile(task + "/fdinfo/" + id)

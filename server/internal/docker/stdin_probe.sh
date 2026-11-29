@@ -1,4 +1,5 @@
 # Same-UID fallback for hosts that restrict access to /proc/*/syscall.
+# Readiness registrations such as epoll are not evidence of a blocking read.
 # The launch shell owns this stdin for the lifetime of the interactive step.
 root=/proc/$1
 stdin=$(readlink "$root/fd/0") || exit 0
@@ -7,7 +8,7 @@ reads_input() {
   for task in "$1"/task/*; do
     IFS= read -r where < "$task/wchan" || :
     case "$where" in
-      *pipe_read|pipe_wait*)
+      *pipe_read)
         # A process can be reading an unrelated pipeline. Accept the wait
         # only if its sole readable pipe is the inherited stdin.
         [ "$(readlink "$task/fd/0")" = "$stdin" ] || continue
@@ -21,14 +22,6 @@ reads_input() {
           done < "$task/fdinfo/${fd##*/}"
         done
         [ "$other" = 0 ] && return 0 ;;
-      *ep_poll*|*epoll*)
-        for info in "$task"/fdinfo/*; do
-          while read -r key target label events rest; do
-            [ "$key" = "tfd:" ] && [ "$label" = "events:" ] || continue
-            case "$events" in *[13579bBdDfF]) ;; *) continue ;; esac
-            [ "$(readlink "$task/fd/$target")" = "$stdin" ] && return 0
-          done < "$info"
-        done ;;
     esac
   done
   return 1

@@ -35,7 +35,8 @@ function loadRunner(overrides) {
     'run-config-btn': { disabled: false, style: {} },
     'stop-code': { disabled: false, style: {} },
     'stdin-input-row': { style: { display: 'none' } },
-    'stdin-input': { value: '', focus() {} },
+    'stdin-input': { value: '', style: {}, focus() {} },
+    'stdin-manual': { disabled: true },
     'stdin-countdown': { hidden: true },
     'panel-output': { setAttribute() {}, focus() { focusedElement = 'panel-output'; } },
     'output-tab': { focus() { focusedElement = 'output-tab'; } }
@@ -1359,6 +1360,7 @@ test('only input demand opens stdin and a slow tree refresh cannot hold the fina
   await frame({type: 'status', stage:'run:node', message:'node example.js'});
   await frame({type: 'stdout', line:'Hello'});
   assert.equal(row.style.display, 'none');
+  assert.equal(fixture.elements['stdin-manual'].disabled, false);
   await frame({type:'inputWait', waitId:1, waiting:true, timeoutMs:40000});
   assert.equal(row.style.display,'');
   assert.match(fixture.elements['stdin-countdown'].textContent,/40/);

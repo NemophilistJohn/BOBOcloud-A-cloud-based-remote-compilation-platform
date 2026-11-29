@@ -354,10 +354,14 @@ export function createServerCommService(
   function renderOutputRecord(record: OutputRecord, line: OutputElement): void {
     dirtyOutputRecords.delete(record);
     line.innerHTML = colorizeMessage(record.text);
-    if (record.streamKey && openOutputRecords[record.streamKey] === record) line.setAttribute("data-open-fragment", "true");
-    else line.removeAttribute?.("data-open-fragment");
-    if (!record.newlineNode) record.newlineNode = documentRef.createTextNode('\n');
-    if (record.newlineNode.parentNode !== line) line.appendChild(record.newlineNode);
+    const open = Boolean(record.streamKey && openOutputRecords[record.streamKey] === record);
+    if (open) {
+      line.setAttribute('data-open-fragment', 'true');
+    } else {
+      line.removeAttribute?.('data-open-fragment');
+      if (!record.newlineNode) record.newlineNode = documentRef.createTextNode('\n');
+      if (record.newlineNode.parentNode !== line) line.appendChild(record.newlineNode);
+    }
   }
 
   function enforceRenderedOutputLimits(outputEl: OutputElement): void {
@@ -545,6 +549,16 @@ export function createServerCommService(
       renderedOutputCount = 0;
       resetOpenOutputRecords();
       currentState.runLogInitialized = true;
+    }
+
+    if (options?.inputEcho === true) {
+      const prompt = Object.values(openOutputRecords).reverse().find(record =>
+        record.kind === 'program' && record.streamKey?.startsWith('stdout:')
+      );
+      if (prompt) {
+        updateRunOutput(message, { streamFragment: true, streamKey: prompt.streamKey, stage: prompt.stage, append: true, newline: true });
+        return;
+      }
     }
 
     const kind = normalizeOutputKind(options);
