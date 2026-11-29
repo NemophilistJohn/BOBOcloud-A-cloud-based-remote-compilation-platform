@@ -2742,5 +2742,17 @@
   "Created: {date}": "作成日時：{date}",
   "Claimed by: {user}": "利用者：{user}",
   "Account: {user}": "対象アカウント：{user}",
-  "OK": "確認"
+  "OK": "確認",
+  "Waiting for input · {seconds}s remaining": "入力待ち · 残り {seconds} 秒",
+  "Program input": "プログラムへの入力",
+  "Enter program input": "入力する",
+  "Program stopped after 40 seconds waiting for input.": "入力待ちが 40 秒に達したため、プログラムを停止しました。",
+  "Program exceeded its execution time limit.": "プログラムの実行時間が上限に達しました。",
+  "The server queue is full. Try again later.": "サーバーのキューが満杯です。しばらくしてから再試行してください。",
+  "Your account has reached its queued run limit.": "アカウントの待機件数が上限に達しました。",
+  "This project has reached its queued run limit.": "プロジェクトの待機件数が上限に達しました。",
+  "Timed out waiting for execution resources.": "実行リソースの待機がタイムアウトしました。",
+  "The server is draining and cannot accept this run.": "サーバーは受付を終了しており、この実行を開始できません。",
+  "This run requires more resources than the node provides.": "必要なリソースがノードの容量を超えています。",
+  "Insufficient execution resources.": "実行リソースが不足しています。"
 }

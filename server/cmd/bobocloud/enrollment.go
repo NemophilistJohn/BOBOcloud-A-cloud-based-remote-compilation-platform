@@ -2,20 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"log/slog"
-	"math/big"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,6 +26,7 @@ import (
 	"bobocloud-server/internal/rootbootstrap"
 	"bobocloud-server/internal/serverruntime"
 	"bobocloud-server/internal/syncsftp"
+	"bobocloud-server/internal/tlsidentity"
 )
 
 // Automatic TLS applies to a previously plaintext standalone installation.
@@ -53,32 +48,14 @@ func prepareEnrollmentTLS(cfg *config.Config) error {
 	_, certErr := os.Stat(certPath)
 	_, keyErr := os.Stat(keyPath)
 	if errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		cert, private, err := tlsidentity.NewRoot(host, time.Now())
 		if err != nil {
 			return err
 		}
-		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-		if err != nil {
+		if err = writePrivateNew(keyPath, private); err != nil {
 			return err
 		}
-		cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(3, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-		if ip := net.ParseIP(host); ip != nil {
-			cert.IPAddresses = []net.IP{ip}
-		} else {
-			cert.DNSNames = []string{host}
-		}
-		raw, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
-		if err != nil {
-			return err
-		}
-		private, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return err
-		}
-		if err = writePrivateNew(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})); err != nil {
-			return err
-		}
-		if err = writePrivateNew(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw})); err != nil {
+		if err = writePrivateNew(certPath, cert); err != nil {
 			return err
 		}
 	} else if certErr != nil || keyErr != nil {

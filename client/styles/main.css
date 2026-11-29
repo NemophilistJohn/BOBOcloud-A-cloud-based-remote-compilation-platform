@@ -427,21 +427,17 @@ html, body {
   color: var(--red);
 }
 
-/* ---- stdin input row (interactive program input) ---- */
-.stdin-input-row {
-  display: flex; gap: var(--space-2); align-items: center;
-  padding: 6px var(--space-2); background: var(--bg-surface);
-  border-top: 1px solid var(--border-default);
-}
-.stdin-prompt { color: var(--blue); font-family: var(--font-mono); font-size: var(--text-md); user-select: none; font-weight: var(--weight-bold); }
+/* Program input follows the final output fragment, including prompts without a newline. */
+.run-transcript { min-width: 0; overflow-wrap: anywhere; }
+.run-phase-container { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-phase-container:has(#stdin-countdown:not([hidden])) #run-summary-phase { display: none; }
+.run-transcript:has(.stdin-input-row:not([style*="none"])) #run-log > [data-open-fragment="true"]:last-child { white-space: normal; white-space-collapse: preserve-spaces; }
 .stdin-input-row input {
-  flex: 1; background: var(--bg-hover); color: var(--text-primary);
-  border: 1px solid var(--blue); border-radius: var(--radius-sm);
-  padding: 5px 10px; font-family: var(--font-mono);
-  font-size: var(--text-base); outline: none; transition: border-color var(--transition);
+  width: min(28ch, 95%); box-sizing: border-box; vertical-align: baseline;
+  background: #171717; color: #fafafa; border: 1px solid #777; border-radius: 2px;
+  font: inherit; line-height: inherit; padding: 0 4px; animation: none; transition: none;
 }
-.stdin-input-row input:focus { border-color: var(--blue); box-shadow: 0 0 3px var(--blue); }
-
+#stdin-manual { align-self: flex-start; margin-top: 4px; font: inherit; background: transparent; color: var(--text-secondary); border: 0; cursor: pointer; }
 /* ---- status bar ---- */
 #statusbar {
   grid-column: 1 / -1; grid-row: 6;

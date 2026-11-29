@@ -241,6 +241,7 @@ type AuditEvent struct {
 
 // WSMessage 是 WebSocket 通信的 JSON 消息体
 type WSMessage struct {
+	WaitID     int    `json:"waitId,omitempty"`
 	Type       string `json:"type"`
 	RunID      string `json:"runId,omitempty"`
 	Token      string `json:"token,omitempty"`

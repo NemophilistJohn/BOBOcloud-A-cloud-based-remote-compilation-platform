@@ -99,7 +99,7 @@ func TestReadRunMessagesHandlesCancelAndDisconnectWhileStdinBlocked(t *testing.T
 				}
 				defer conn.Close()
 				queue := newStdinWriteQueue(writer, stdinQueueMaxMessages, stdinQueueMaxBytes, nil)
-				readRunMessages(conn, "blocked-stdin", queue, cancel)
+				readRunMessages(conn, "blocked-stdin", queue, cancel, nil)
 				close(handlerDone)
 			}))
 			t.Cleanup(server.Close)

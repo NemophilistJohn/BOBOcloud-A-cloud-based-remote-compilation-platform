@@ -11,7 +11,10 @@ interface Legacy {
   workspace: RealtimeDependencies['workspace'];
   views?: ViewsService;
   realtime?: RealtimeFacade;
-  runner?: { prepareWorkspaceLeave(): Promise<unknown> };
+  runner?: { prepareWorkspaceLeave(): Promise<unknown>;
+    showStdinInput(send: (data: string, waitId: number) => boolean, id: number, ms: number): void;
+    hideStdinInput(id?: number): void;
+    runErrorText(event: Record<string, unknown>, fallback?: string): string };
   runConfig?: { getArgs(language: string): Record<string, unknown> };
   detectLanguage(path: string): string;
   projectKey(path: string): string;
@@ -49,6 +52,12 @@ const realtime = createRealtimeService({
   runArgs: language => bobo.runConfig?.getArgs(language) || {},
   language: path => bobo.detectLanguage(path),
   projectKey: path => bobo.projectKey(path),
+  inputWait(event, submit) {
+    if (event?.waiting && submit) {
+      const remaining = Number(event.expiresAt) - Date.now();
+      bobo.runner?.showStdinInput(submit, Number(event.waitId), Math.max(0, Math.min(Number(event.timeoutMs), remaining)));
+    } else bobo.runner?.hideStdinInput(event ? Number(event.waitId) : undefined);
+  },
   output(message) {
     const run = String(message.runId || '');
     if (outputRun !== run) { outputRun = run; outputSession = bobo.runOutput?.begin({ target: rendererPlatform.services.require(I18N_SERVICE_ID).t('Shared run {id}', { id: run.slice(0, 8) }) }); }
@@ -59,7 +68,7 @@ const realtime = createRealtimeService({
         fragment ? { streamFragment: true, streamKey: stream + ':' + String(message.stage || ''), stage: message.stage,
           append: message.append, replace: message.replace, newline: message.newline, outputPrefix: stream === 'stderr' ? '[stderr] ' : '' } : undefined);
     }
-    else if (message.type === 'result') bobo.runOutput?.finish({ ...message, sessionId: outputSession });
+    else if (message.type === 'result') bobo.runOutput?.finish({ ...message, returnCode: message.returncode, message: message.success ? '' : bobo.runner?.runErrorText(message), sessionId: outputSession });
     else if (message.type === 'status') bobo.runOutput?.handleStatus(message, outputSession);
     else if (line) bobo.runOutput?.detail(line);
   },

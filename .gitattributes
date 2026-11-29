@@ -1,2 +1,3 @@
 # Integrity-bound plugin runtime bytes must be identical on every checkout.
 client/examples/plugins/hello-plugin/dist/extension.js text eol=lf
+server/internal/docker/stdin_probe.sh text eol=lf

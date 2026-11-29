@@ -1,13 +1,21 @@
 package docker
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
+	_ "embed"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/model"
 	"bobocloud-server/internal/ringbuffer"
 	"bobocloud-server/internal/session"
@@ -59,6 +67,13 @@ func dockerStreamProcess(ctx context.Context, containerID string, command []stri
 		args = append(args, "-w", workDir)
 	}
 	args = append(args, containerID)
+	var marker string
+	if runtime.GOOS == "linux" && stdin != nil && runinput.From(ctx) != nil {
+		marker = "bobocloud-input-" + rand.Text()
+		// Keep a recognizable parent inside the container. Its children inherit
+		// the pipe read by the program, unlike the host-side docker CLI's stdin.
+		args = append(args, "sh", "-c", `"$@"; exit $?`, marker)
+	}
 	args = append(args, command...)
 
 	cmd := exec.CommandContext(ctx, "docker", args...)
@@ -80,6 +95,12 @@ func dockerStreamProcess(ctx context.Context, containerID string, command []stri
 		return &model.RunResult{Success: false, ReturnCode: 1}
 	}
 
+	if marker != "" {
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); observeContainerInput(watchCtx, containerID, marker) }()
+		defer func() { stopWatch(); <-done }()
+	}
 	limit := retainedBytes
 	if limit <= 0 {
 		limit = 256 << 10
@@ -99,7 +120,7 @@ func dockerStreamProcess(ctx context.Context, containerID string, command []stri
 	readers.Wait()
 	err := cmd.Wait()
 
-	timedOut := ctx.Err() == context.DeadlineExceeded
+	timedOut := context.Cause(ctx) == context.DeadlineExceeded
 	if timedOut {
 		output.WriteStderr(fmt.Sprintf("[%s] Process timed out", stage), stage)
 	}
@@ -120,4 +141,67 @@ func dockerStreamProcess(ctx context.Context, containerID string, command []stri
 		StdoutTruncated: stdoutRetained.Truncated(),
 		StderrTruncated: stderrRetained.Truncated(),
 	}
+}
+
+//go:embed stdin_probe.sh
+var containerProbeScript string
+
+// docker top identifies our unique launcher. On a restricted service account,
+// inspect wait channels from inside the same container and UID. The observer
+// has no extra capabilities, host mounts or access to other containers.
+func observeContainerInput(ctx context.Context, containerID, marker string) {
+	w := runinput.From(ctx)
+	defer w.Observe(false)
+	var pid int
+	for pid == 0 && ctx.Err() == nil {
+		lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+		rows, _ := exec.CommandContext(lookup, "docker", "top", containerID, "-eo", "pid,args").Output()
+		cancel()
+		for _, line := range strings.Split(string(rows), "\n") {
+			if strings.Contains(line, " "+marker+" ") {
+				fields := strings.Fields(line)
+				pid, _ = strconv.Atoi(fields[0])
+				break
+			}
+		}
+		if pid == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
+	if pid <= 0 {
+		return
+	}
+	root := "/proc/" + strconv.Itoa(pid)
+	raw, err := os.ReadFile(root + "/status")
+	if err != nil {
+		return
+	}
+	var inner string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "NSpid:") {
+			ids := strings.Fields(line)
+			inner = ids[len(ids)-1]
+			break
+		}
+	}
+	if _, err := strconv.Atoi(inner); err != nil {
+		return
+	}
+	cmd := exec.CommandContext(ctx, "docker", "exec", containerID, "sh", "-c", containerProbeScript, "stdin-observer", inner)
+	stream, err := cmd.StdoutPipe()
+	if err != nil {
+		return
+	}
+	if err = cmd.Start(); err != nil {
+		return
+	}
+	scanner := bufio.NewScanner(stream)
+	for scanner.Scan() {
+		w.Observe(scanner.Text() == "1")
+	}
+	_ = cmd.Wait()
 }

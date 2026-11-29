@@ -56,7 +56,8 @@ func (h *WSHandler) runProjectTask(ctx context.Context, runID string, sess *mode
 		runtimeDef.RuntimeID, runtimeDef.Language, runtimeDef.DockerImage, true,
 	)
 	if resourceErr != nil {
-		fail(resourcePressureMessage)
+		failRunAdmission(output, resourceErr)
+		runResult = &model.RunResult{ReturnCode: 1, Stderr: resourceErr.Error()}
 		return
 	}
 	cleanupGate.Add(func() { releaseHandlerResource(resourceLease) })
@@ -271,7 +272,7 @@ func (h *WSHandler) runProjectTask(ctx context.Context, runID string, sess *mode
 	}
 	output.WriteArtifactEnd()
 	applyRunTerminationStatus(ctx, result)
-	output.WriteResult(result.Success, result.ReturnCode)
+	output.WriteRunResult(result)
 	slog.Info("Project task completed", "run_id", runID, "task", sess.Task.Label,
 		"duration_ms", time.Since(started).Milliseconds(), "success", result.Success)
 	runResult = result

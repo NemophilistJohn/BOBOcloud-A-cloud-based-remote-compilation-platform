@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { verifyPinnedCertificate } = require('./certificate-chain');
 
 function normalizeFingerprint(value) {
   return String(value || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
@@ -48,8 +49,10 @@ function createSecureTransportGuard() {
     const requestedHost = normalizeHost(request && (request.hostname || request.host));
     if (!expected || !requestedHost || requestedHost !== normalizeHost(current.ip)) return -3;
     if (expected.length === 0) return -3;
-    const received = certificateFingerprints(request && request.certificate);
-    return expected.some((fingerprint) => received.includes(fingerprint)) ? 0 : -2;
+    try {
+      verifyPinnedCertificate(request && request.certificate, expected, requestedHost);
+      return 0;
+    } catch (_) { return -2; }
   }
   return { update, verify };
 }

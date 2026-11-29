@@ -2742,5 +2742,17 @@
   "Created: {date}": "Created: {date}",
   "Claimed by: {user}": "Claimed by: {user}",
   "Account: {user}": "Account: {user}",
-  "OK": "OK"
+  "OK": "OK",
+  "Waiting for input · {seconds}s remaining": "Waiting for input · {seconds}s remaining",
+  "Program input": "Program input",
+  "Enter program input": "Enter program input",
+  "Program stopped after 40 seconds waiting for input.": "Program stopped after 40 seconds waiting for input.",
+  "Program exceeded its execution time limit.": "Program exceeded its execution time limit.",
+  "The server queue is full. Try again later.": "The server queue is full. Try again later.",
+  "Your account has reached its queued run limit.": "Your account has reached its queued run limit.",
+  "This project has reached its queued run limit.": "This project has reached its queued run limit.",
+  "Timed out waiting for execution resources.": "Timed out waiting for execution resources.",
+  "The server is draining and cannot accept this run.": "The server is draining and cannot accept this run.",
+  "This run requires more resources than the node provides.": "This run requires more resources than the node provides.",
+  "Insufficient execution resources.": "Insufficient execution resources."
 }

@@ -655,7 +655,7 @@
 #layout[data-panel-position="right"] .run-summary-title {
   max-width: none;
 }
-#layout[data-panel-position="right"] .run-summary-phase {
+#layout[data-panel-position="right"] .run-phase-container {
   grid-column: 2;
   display: -webkit-box;
   overflow: hidden;

@@ -360,7 +360,7 @@ func TestRealtimeRenameDirectoryAndRunSnapshots(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := f.m.BeginRealtimeRun("alice", f.team, f.project, f.epoch, "run1", cancel, func(string) error { return nil }, RealtimeRunTarget{FilePath: "main.txt", Runtime: "python:3.11"}); err != nil {
+	if err := f.m.BeginRealtimeRun("alice", f.team, f.project, f.epoch, "run1", cancel, func(int, string) error { return nil }, RealtimeRunTarget{FilePath: "main.txt", Runtime: "python:3.11"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.m.BeginRealtimeRun("bob", f.team, f.project, f.epoch, "run2", cancel, nil); err == nil {
@@ -383,7 +383,7 @@ func TestRealtimeRenameDirectoryAndRunSnapshots(t *testing.T) {
 	if !state.Run.Omitted || len(state.Run.Events) >= 100 {
 		t.Fatal("run replay not bounded")
 	}
-	if err = f.m.ControlRealtimeRun("bob", f.team, f.project, f.epoch, "cancelRun", ""); err != nil {
+	if err = f.m.ControlRealtimeRun("bob", f.team, f.project, f.epoch, "cancelRun", "", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	select {

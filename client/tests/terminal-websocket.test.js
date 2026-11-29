@@ -11,6 +11,9 @@ const path = require('node:path');
 const { WebSocketServer } = require('ws');
 const { TerminalTransport } = require('../terminal-transport');
 const { createTerminalController } = require('../main/terminal');
+const { privateTLS } = require('./helpers/private-tls.cjs');
+const tlsFixture = privateTLS();
+test.after(tlsFixture.close);
 const {
   createTerminalWebSocketFactory,
   verifyTerminalPeer,
@@ -26,7 +29,7 @@ function fakeSocket(raw) {
 }
 
 test('pinned terminal peer validation compares the SHA-256 certificate before credentials', () => {
-  const raw = Buffer.from('terminal-test-certificate');
+  const raw = tlsFixture.root.raw;
   const expected = crypto.createHash('sha256').update(raw).digest('hex');
   const socket = fakeSocket(raw);
   assert.equal(peerFingerprint(socket), expected.toUpperCase());
@@ -56,7 +59,7 @@ test('terminal WebSocket factory keeps CA verification unless a configured pin e
 });
 
 test('terminal peer validation accepts either active certificate pin during rotation', () => {
-  const raw = Buffer.from('rotated-terminal-certificate');
+  const raw = tlsFixture.root.raw;
   const expected = crypto.createHash('sha256').update(raw).digest('hex');
   assert.doesNotThrow(() => verifyTerminalPeer(fakeSocket(raw), ['00'.repeat(32), expected], 'wss://cloud.example:3101/terminal'));
 });

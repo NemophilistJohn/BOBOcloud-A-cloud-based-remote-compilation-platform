@@ -10,7 +10,10 @@ const { createEnrollmentController } = require('../main/enrollment');
 const { authStorageKey } = require('../main/server-identity');
 const { LanguagePackManager } = require('../language-pack-manager');
 
-const pin = 'AB'.repeat(32);
+const { privateTLS } = require('./helpers/private-tls.cjs');
+const tlsFixture = privateTLS();
+test.after(tlsFixture.close);
+const pin = tlsFixture.pin;
 const token = 'A'.repeat(43);
 const payload = { v: 1, host: 'server.example', httpPort: 3100, wsPort: 3101, dapChildWsPort: 3102, certificateFingerprints: [pin], token, kind: 'root' };
 const linkFor = (value = payload) => 'bobocloud://enroll#' + Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -55,7 +58,8 @@ function fixture(overrides = {}) {
           const body = JSON.parse(opts.body);
           calls.push({ url, body });
           if (verify) {
-            const result = await new Promise(resolve => verify({ hostname: new URL(url).hostname, certificate: { fingerprint256: overrides.presentedPin || pin } }, resolve));
+            const certificate = overrides.presentedPin ? {} : { data: tlsFixture.rootPEM.toString() };
+            const result = await new Promise(resolve => verify({ hostname: new URL(url).hostname, certificate }, resolve));
             if (result !== 0) throw new Error('certificate rejected');
           }
           if (overrides.fetch) return overrides.fetch(body, url);

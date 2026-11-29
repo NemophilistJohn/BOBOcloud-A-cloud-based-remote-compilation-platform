@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { normalizeFingerprint, configuredFingerprints } = require('./secure-transport');
+const { verifyPinnedCertificate } = require('./certificate-chain');
 
 function timingSafeFingerprintMatch(expected, actual) {
   const left = Buffer.from(normalizeFingerprint(expected), 'ascii');
@@ -24,10 +25,9 @@ function verifyCloudPeer(socket, expectedFingerprints, url) {
   if (new URL(String(url)).protocol !== 'wss:') {
     throw Object.assign(new Error('A certificate fingerprint requires secure cloud transport'), { code: 'certificate_unavailable' });
   }
-  const actual = peerFingerprint(socket);
-  if (!actual || !expected.some(fingerprint => timingSafeFingerprintMatch(fingerprint, actual))) {
-    throw Object.assign(new Error('The cloud certificate does not match the configured fingerprint'), { code: 'certificate_mismatch' });
-  }
+  const tlsSocket = socket && socket._socket;
+  const certificate = tlsSocket && typeof tlsSocket.getPeerCertificate === 'function' ? tlsSocket.getPeerCertificate(true) : null;
+  verifyPinnedCertificate(certificate, expected, new URL(String(url)).hostname);
 }
 
 function createCloudWebSocketFactory(settings, options = {}) {

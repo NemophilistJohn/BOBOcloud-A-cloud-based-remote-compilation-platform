@@ -2742,5 +2742,17 @@
   "Created: {date}": "创建时间：{date}",
   "Claimed by: {user}": "领取账号：{user}",
   "Account: {user}": "对应账号：{user}",
-  "OK": "确定"
+  "OK": "确定",
+  "Waiting for input · {seconds}s remaining": "等待输入 · 剩余 {seconds} 秒",
+  "Program input": "程序输入",
+  "Enter program input": "输入一行",
+  "Program stopped after 40 seconds waiting for input.": "等待输入超过 40 秒，程序已停止。",
+  "Program exceeded its execution time limit.": "程序运行超时。",
+  "The server queue is full. Try again later.": "服务器队列已满，请稍后重试。",
+  "Your account has reached its queued run limit.": "此账户的排队任务数已达上限。",
+  "This project has reached its queued run limit.": "此项目的排队任务数已达上限。",
+  "Timed out waiting for execution resources.": "等待执行资源超时。",
+  "The server is draining and cannot accept this run.": "服务器正在停止接单，无法接受此次运行。",
+  "This run requires more resources than the node provides.": "此次运行所需资源超过节点容量。",
+  "Insufficient execution resources.": "当前可用执行资源不足。"
 }

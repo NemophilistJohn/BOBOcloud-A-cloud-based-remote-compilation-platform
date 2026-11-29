@@ -45,6 +45,7 @@ import (
 	"bobocloud-server/internal/snapshot"
 	"bobocloud-server/internal/social"
 	"bobocloud-server/internal/storage"
+	"bobocloud-server/internal/tlsidentity"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -248,6 +249,7 @@ func main() {
 		os.Exit(1)
 	}
 	cfg.AuthMode = "multi"
+	var tlsIdentity *tlsidentity.Identity
 	if err := prepareEnrollmentTLS(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "TLS bootstrap failed:", err)
 		os.Exit(1)
@@ -261,6 +263,11 @@ func main() {
 		}
 		if _, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to load TLS certificate: %v\n", err)
+			os.Exit(1)
+		}
+		tlsIdentity, err = tlsidentity.Open(cfg.TLSCertFile, cfg.TLSKeyFile, filepath.Join(cfg.DataDir, "tls", "service.json"), cfg.PublicHost, time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "TLS identity initialization failed:", err)
 			os.Exit(1)
 		}
 	}
@@ -942,6 +949,9 @@ func main() {
 		}
 	}
 	// 会话清理
+	if tlsIdentity != nil && tlsIdentity.Managed() {
+		startManaged("tls-renewal", tlsIdentity.Run)
+	}
 	startManaged("session-cleanup", func(ctx context.Context) {
 		cleanupLoop(ctx, sessionStore, channelMgr, cfg.SessionCleanupDuration(), cfg.SessionTTLDuration())
 	})
@@ -1096,6 +1106,9 @@ func main() {
 		}
 	})
 	startListener := func(name string, listener *http.Server) {
+		if tlsIdentity != nil {
+			listener.TLSConfig = tlsIdentity.Config()
+		}
 		startManaged("listener-"+name, func(context.Context) {
 			if err := serveBOBOHTTP(listener, cfg); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				select {
@@ -1182,6 +1195,9 @@ func serveBOBOHTTP(server *http.Server, cfg *config.Config) error {
 		return errors.New("TLS is required but disabled")
 	}
 	if cfg != nil && cfg.TLSEnabled {
+		if server.TLSConfig != nil && server.TLSConfig.GetCertificate != nil {
+			return server.ListenAndServeTLS("", "")
+		}
 		server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13}
 		return server.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
 	}

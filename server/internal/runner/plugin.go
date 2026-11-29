@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/metrics"
 	"bobocloud-server/internal/model"
 	"bobocloud-server/internal/session"
@@ -228,7 +229,7 @@ func (e *localStepExecutor) ExecStep(ctx context.Context, step Step, output sess
 	if timeout <= 0 {
 		timeout = defaultStepTimeoutSec
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	stepCtx, cancel := runinput.StepContext(ctx, time.Duration(timeout)*time.Second, step.Stdin != nil)
 	defer cancel()
 	workDir := joinWorkDir(e.projectRoot, step.WorkDir)
 	env := substituteEnv(step.Env, e.projectRoot)
@@ -258,7 +259,7 @@ func (e *dockerStepExecutor) ExecStep(ctx context.Context, step Step, output ses
 	if timeout <= 0 {
 		timeout = defaultStepTimeoutSec
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	stepCtx, cancel := runinput.StepContext(ctx, time.Duration(timeout)*time.Second, step.Stdin != nil)
 	defer cancel()
 	workDir := joinWorkDir(e.projectRoot, step.WorkDir)
 	env := substituteEnv(step.Env, e.projectRoot)

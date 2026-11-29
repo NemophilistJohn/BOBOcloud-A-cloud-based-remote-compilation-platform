@@ -354,6 +354,8 @@ export function createServerCommService(
   function renderOutputRecord(record: OutputRecord, line: OutputElement): void {
     dirtyOutputRecords.delete(record);
     line.innerHTML = colorizeMessage(record.text);
+    if (record.streamKey && openOutputRecords[record.streamKey] === record) line.setAttribute("data-open-fragment", "true");
+    else line.removeAttribute?.("data-open-fragment");
     if (!record.newlineNode) record.newlineNode = documentRef.createTextNode('\n');
     if (record.newlineNode.parentNode !== line) line.appendChild(record.newlineNode);
   }
@@ -614,6 +616,7 @@ export function createServerCommService(
       }
       if (options.newline === true && openOutputRecords[streamKey] === record) {
         delete openOutputRecords[streamKey];
+        if (record.element) dirtyOutputRecords.add(record);
       }
       if (record.element) {
         if (options.newline === true) {

@@ -7,6 +7,9 @@ const path = require('node:path');
 const esbuild = require('esbuild');
 const { endpoint: mainEndpoint } = require('../main/server-transport');
 const { createSecureTransportGuard, configuredFingerprints } = require('../main/secure-transport');
+const { privateTLS } = require('./helpers/private-tls.cjs');
+const tlsFixture = privateTLS();
+test.after(tlsFixture.close);
 
 const ROOT = path.resolve(__dirname, '..');
 const transportSource = fs.readFileSync(path.join(ROOT, 'src', 'server-transport.ts'), 'utf8');
@@ -36,8 +39,8 @@ test('server transport keeps SSH host separate and derives encrypted endpoints',
 
 test('certificate guard only overrides Chromium validation for a pinned configured host', () => {
   const guard = createSecureTransportGuard();
-  guard.update({ ip: '81.70.51.43', secureTransport: true, certificateFingerprint: 'AA:BB:CC' });
-  assert.equal(guard.verify({ hostname: '81.70.51.43', certificate: { fingerprint: 'AA-BB-CC' } }), 0);
+  guard.update({ ip: '81.70.51.43', secureTransport: true, certificateFingerprint: tlsFixture.pin });
+  assert.equal(guard.verify({ hostname: '81.70.51.43', certificate: { raw: tlsFixture.root.raw } }), 0);
   assert.equal(guard.verify({ hostname: '81.70.51.43', certificate: { fingerprint: '00:11:22' } }), -2);
   assert.equal(guard.verify({ hostname: 'different.test', certificate: { fingerprint: 'AA:BB:CC' } }), -3);
 });
@@ -48,9 +51,9 @@ test('certificate rotation accepts either configured pin while preserving the le
     ip: '81.70.51.43',
     secureTransport: true,
     certificateFingerprint: 'AA:BB:CC',
-    certificateFingerprints: ['11:22:33', 'AA:BB:CC', '']
+    certificateFingerprints: [tlsFixture.pin, 'AA:BB:CC', '']
   });
   assert.deepEqual(configuredFingerprints({ certificateFingerprint: 'AA:BB:CC', certificateFingerprints: ['11:22:33'] }), ['AABBCC', '112233']);
-  assert.equal(guard.verify({ hostname: '81.70.51.43', certificate: { fingerprint: '11-22-33' } }), 0);
+  assert.equal(guard.verify({ hostname: '81.70.51.43', certificate: { raw: tlsFixture.root.raw } }), 0);
   assert.equal(guard.verify({ hostname: '81.70.51.43', certificate: { fingerprint: '44-55-66' } }), -2);
 });

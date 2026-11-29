@@ -139,7 +139,7 @@ type realtimeRoom struct {
 	requests      map[string]bool
 	runFiles      []*RealtimeFile
 	runCancel     context.CancelFunc
-	runInput      func(string) error
+	runInput      func(int, string) error
 	runEventBytes int
 }
 
@@ -1507,7 +1507,7 @@ func (m *Manager) SweepRealtime(teamID, projectID string) {
 
 // BeginRealtimeRun captures the exact source generation; allocation and disk
 // materialization happen later, after the normal execution resource admission.
-func (m *Manager) BeginRealtimeRun(userID, teamID, projectID, epoch, runID string, cancel context.CancelFunc, input func(string) error, metadata ...RealtimeRunTarget) error {
+func (m *Manager) BeginRealtimeRun(userID, teamID, projectID, epoch, runID string, cancel context.CancelFunc, input func(int, string) error, metadata ...RealtimeRunTarget) error {
 	if _, err := m.projectForMember(userID, teamID, projectID); err != nil {
 		return err
 	}
@@ -1639,7 +1639,7 @@ func (m *Manager) FinishRealtimeRun(teamID, projectID, runID, status string) {
 	_ = os.RemoveAll(filepath.Join(m.repoRoot(teamID, projectID), "realtime-runs", safeFSName(runID)))
 	publishRealtimeState(room)
 }
-func (m *Manager) ControlRealtimeRun(userID, teamID, projectID, epoch, kind, data string) error {
+func (m *Manager) ControlRealtimeRun(userID, teamID, projectID, epoch, kind, data, runID string, waitID int) error {
 	if _, err := m.projectForMember(userID, teamID, projectID); err != nil {
 		return err
 	}
@@ -1653,6 +1653,10 @@ func (m *Manager) ControlRealtimeRun(userID, teamID, projectID, epoch, kind, dat
 		m.realtimeMu.Unlock()
 		return fmt.Errorf("realtime_epoch_stale")
 	}
+	if runID != "" && (room.State.Run == nil || room.State.Run.ID != runID) {
+		m.realtimeMu.Unlock()
+		return fmt.Errorf("stale shared run")
+	}
 	cancel, input := room.runCancel, room.runInput
 	m.realtimeMu.Unlock()
 	if cancel == nil {
@@ -1663,7 +1667,7 @@ func (m *Manager) ControlRealtimeRun(userID, teamID, projectID, epoch, kind, dat
 		return nil
 	}
 	if kind == "stdin" && input != nil && len(data) <= 64<<10 {
-		return input(data)
+		return input(waitID, data)
 	}
 	return fmt.Errorf("invalid shared run input")
 }

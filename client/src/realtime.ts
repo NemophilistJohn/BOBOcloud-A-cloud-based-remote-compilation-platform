@@ -43,6 +43,7 @@ export interface RealtimeDependencies {
   projectKey(path: string): string;
   output(message: Record<string, unknown>): void;
   panel(): void;
+  inputWait?(event: Record<string, unknown> | null, submit?: (data: string, id: number) => boolean): void;
   syncPersonal(): Promise<boolean>;
   prepareRunnerTransition(): Promise<unknown>;
 }
@@ -527,7 +528,7 @@ export function createRealtimeService(d: RealtimeDependencies): RealtimeFacade &
     const running = shared.run?.status === 'running';
     const stop = document.getElementById('stop-code') as HTMLButtonElement | null;
     if (stop) stop.disabled = !running;
-    replacePanelMarkup(panel.querySelector('.realtime-run-controls')!, running ? '<form class="realtime-stdin" data-run-id="' + esc(shared.run!.id) + '"><input data-rt-stdin maxlength="8192" aria-label="' + esc(t('Shared program input')) + '"><button type="submit">' + esc(t('Send input')) + '</button><button type="button" data-rt="stop">' + esc(t('Stop')) + '</button></form>' : '');
+    replacePanelMarkup(panel.querySelector('.realtime-run-controls')!, running ? '<details><summary>' + esc(t('Enter program input')) + '</summary><form class="realtime-stdin" data-run-id="' + esc(shared.run!.id) + '"><input data-rt-stdin maxlength="8192" aria-label="' + esc(t('Shared program input')) + '"><button type="submit">' + esc(t('Send input')) + '</button></form></details><button type="button" data-rt="stop">' + esc(t('Stop')) + '</button>' : '');
     renderRunHistory(panel.querySelector('.realtime-run-history')!);
     replacePanelMarkup(panel.querySelector('.realtime-events')!, (shared.deletions || []).map(vote => '<article class="realtime-delete"><strong>' + esc(t('Delete {path}?', { path: shared.files.find(file => file.id === vote.fileId)?.path || vote.path })) + '</strong><time>' + esc(new Date(vote.expiresAt).toLocaleTimeString()) + '</time><button data-vote="' + esc(vote.id) + '" data-decision="consent">' + esc(t('Agree')) + '</button><button data-vote="' + esc(vote.id) + '" data-decision="veto">' + esc(t('Keep file')) + '</button>' + (vote.requestedBy === local.auth.user?.id ? '<button data-vote="' + esc(vote.id) + '" data-decision="cancel">' + esc(t('Cancel request')) + '</button>' : '') + '</article>').join('') + recoveryButtons);
   }
@@ -687,6 +688,8 @@ export function createRealtimeService(d: RealtimeDependencies): RealtimeFacade &
       const eventSequence = Number(message.sequence) || lastRunEvent + 1;
       if (eventSequence <= lastRunEvent) return;
       lastRunEvent = eventSequence;
+      if (event.type === 'inputWait') updateInput(event, lastRunId);
+      if (event.type === 'result' || event.type === 'error') d.inputWait?.(null);
       d.output({ ...event, runId: message.runId });
       runObserver?.({ ...event, runId: message.runId });
       if (event.type === 'result') runObserver = null;
@@ -699,6 +702,7 @@ export function createRealtimeService(d: RealtimeDependencies): RealtimeFacade &
       renderPanel();
     }
     if (message.type === 'disconnected') {
+      d.inputWait?.(null);
       transportVersion++;
       online = false;
       lastSentPresence = '';
@@ -827,6 +831,10 @@ export function createRealtimeService(d: RealtimeDependencies): RealtimeFacade &
       const visibleRunSequence = next.run?.sequence || replay.length;
       const firstSequence = Math.max(0, visibleRunSequence - replay.length);
       for (const event of replay.slice(Math.max(0, lastRunEvent - firstSequence))) d.output({ ...event, runId: next.run!.id });
+      if (next.run?.status === 'running' && visibleRunSequence > lastRunEvent) {
+        const wait = replay.slice().reverse().find(event => event.type === 'inputWait');
+        if (wait) updateInput(wait, next.run.id);
+      }
       lastRunEvent = Math.max(lastRunEvent, visibleRunSequence);
       reconnectAttempts = 0;
       connectionError = '';
@@ -947,6 +955,13 @@ export function createRealtimeService(d: RealtimeDependencies): RealtimeFacade &
     }
   }
   async function openProject(_project: Record<string, unknown>, _mapping: Record<string, unknown>): Promise<boolean> { await refresh(); return isActive(); }
+  function updateInput(event: Record<string, unknown>, runId: string) {
+    d.inputWait?.(event, (data, waitId) => {
+      if (!online || lastRunId !== runId) return false;
+      void request({ type: 'stdin', runId, waitId, data }).catch(error => d.notify(errorMessage(error), true));
+      return true;
+    });
+  }
   async function run(path: string): Promise<boolean> {
     await save();
     const runtime = local.selectedRuntime;
@@ -971,6 +986,7 @@ export function createRealtimeService(d: RealtimeDependencies): RealtimeFacade &
     normalMapping = null; sharedMapping = null;
     deferredState = null;
     initializedEpoch = ''; connectionPaused = false; connectionError = ''; reconnectAttempts = 0;
+    if (lastRunId) d.inputWait?.(null);
     lastSentPresence = ''; lastRunId = ''; lastRunEvent = 0;
     joinedProjectMode = '';
     runObserver?.({ type: 'error', code: 'workspace-change', message: t('Collaboration workspace changed') }); runObserver = null;

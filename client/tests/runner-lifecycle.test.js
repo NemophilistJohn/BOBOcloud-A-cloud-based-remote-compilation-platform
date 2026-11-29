@@ -34,7 +34,9 @@ function loadRunner(overrides) {
     'run-target-btn': { disabled: false, style: {} },
     'run-config-btn': { disabled: false, style: {} },
     'stop-code': { disabled: false, style: {} },
-    'stdin-input-row': { style: {} },
+    'stdin-input-row': { style: { display: 'none' } },
+    'stdin-input': { value: '', focus() {} },
+    'stdin-countdown': { hidden: true },
     'panel-output': { setAttribute() {}, focus() { focusedElement = 'panel-output'; } },
     'output-tab': { focus() { focusedElement = 'output-tab'; } }
   };
@@ -1235,15 +1237,15 @@ test('task presentation is applied locally and UI metadata never crosses the ser
     presentation: { reveal: 'silent', echo: false, focus: false, clear: false }
   });
   await fixture.BOBO.runner.runProjectTask(silentWithMatcher);
-  assert.deepEqual(panels, ['output'], 'silent tasks with a problem matcher keep the output panel hidden');
+  assert.deepEqual(panels, ['output', 'output'], 'user-launched tasks reveal their output even with a matcher');
   const silentWithoutMatcher = Object.assign({}, silentWithMatcher);
   delete silentWithoutMatcher.problemMatcher;
   await fixture.BOBO.runner.runProjectTask(silentWithoutMatcher);
-  assert.deepEqual(panels, ['output', 'output'], 'silent tasks without problem scanning reveal the output panel');
+  assert.equal(panels.length, 3);
   await fixture.BOBO.runner.runProjectTask(Object.assign({}, silentWithoutMatcher, {
     presentation: { reveal: 'never', echo: false, focus: false, clear: false }
   }));
-  assert.deepEqual(panels, ['output', 'output'], 'never keeps the output panel hidden even without a problem matcher');
+  assert.deepEqual(panels, Array(4).fill('output'));
 });
 
 test('reevaluateOnRerun false reuses the resolved plan inside the same workspace identity', async () => {
@@ -1330,4 +1332,50 @@ test('reevaluateOnRerun true resolves again with the current editor context', as
   await fixture.BOBO.runner.rerunLastProjectTask({ activeFile: 'second.js' });
   assert.deepEqual(resolvedContexts, ['first.js', 'second.js']);
   assert.deepEqual(runArguments, [['test', 'first.js'], ['test', 'second.js']]);
+});
+
+test('only input demand opens stdin and a slow tree refresh cannot hold the final result', async () => {
+  const finishes = [];
+  const tree = deferred();
+  let refreshing = false;
+  const fixture = loadRunner({
+    api: {readTree() { refreshing = true; return tree.promise; }},
+    BOBO: {
+      sendToServer: async () => ({success: true, token: 'token'}),
+      runOutput: {begin() {return 1;}, finish(result) {finishes.push(result);}}
+    }
+  });
+  const started = fixture.BOBO.runner.runCodeOnServer('C:\\workspace\\example.js');
+  await waitFor(() => fixture.webSockets.length === 1);
+  const socket = fixture.webSockets[0];
+  const sent = [];
+  socket.send = value => sent.push(JSON.parse(value));
+  socket.readyState = 1;
+  socket.onopen();
+  await started;
+  const frame = payload => socket.onmessage({data: JSON.stringify(payload)});
+  const row = fixture.elements['stdin-input-row'];
+  const input = fixture.elements['stdin-input'];
+  await frame({type: 'status', stage:'run:node', message:'node example.js'});
+  await frame({type: 'stdout', line:'Hello'});
+  assert.equal(row.style.display, 'none');
+  await frame({type:'inputWait', waitId:1, waiting:true, timeoutMs:40000});
+  assert.equal(row.style.display,'');
+  assert.match(fixture.elements['stdin-countdown'].textContent,/40/);
+  input.value = '42';
+  input.onkeydown({key:'Enter', preventDefault() {}});
+  assert.equal(sent.at(-1).data, '42\n');
+  assert.equal(sent.at(-1).waitId, 1);
+  await frame({type:'inputWait', waitId:2, waiting:true, timeoutMs:40000});
+  await frame({type:'inputWait', waitId:1, waiting:false});
+  assert.equal(row.style.display,'');
+  await frame({type:'artifact',path:'a.txt',fileType:'text',chunkIndex:0,chunkCount:1,data:'hello'});
+  await frame({type:'artifactsComplete'});
+  assert.equal(refreshing,true);
+  await frame({type:'stderr',stage:'run:node',line:'ReferenceError: missingValue is not defined'});
+  await frame({type:'result',success:false,returncode:1});
+  assert.match(finishes.at(-1).message,/ReferenceError/);
+  assert.equal(fixture.state.activeRunId,null);
+  assert.equal(row.style.display,'none');
+  tree.resolve(null);
 });

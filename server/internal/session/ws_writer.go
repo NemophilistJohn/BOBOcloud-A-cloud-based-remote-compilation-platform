@@ -1,7 +1,10 @@
 package session
 
 import (
+	"bobocloud-server/internal/model"
+	"bobocloud-server/internal/runinput"
 	"log/slog"
+	"strings"
 )
 
 // ============================================================
@@ -125,4 +128,40 @@ func (w *WebSocketWriter) WriteResult(success bool, returnCode int) {
 func (w *WebSocketWriter) WriteError(msg string) {
 	w.channel.SendJSON(MakeError(msg))
 	slog.Error("Run error", "message", msg)
+}
+
+func (w *WebSocketWriter) WriteCodedError(code, message string) {
+	frame := MakeError(message)
+	frame["code"] = code
+	w.channel.SendJSON(frame)
+}
+func (w *WebSocketWriter) WriteRunResult(result *model.RunResult) {
+	frame := MakeResult(result.Success, result.ReturnCode)
+	if !result.Success {
+		message := strings.TrimSpace(result.Stderr)
+		if result.TimedOut {
+			frame["code"] = "process_timeout"
+			if message == runinput.ErrTimeout.Error() {
+				frame["code"] = "stdin_timeout"
+			}
+		}
+		// Prefer compiler diagnostics over a trailing source caret or build footer.
+		lines := strings.Split(message, "\n")
+		if strings.HasPrefix(result.CompletedStage, "compile:") {
+			for _, line := range lines {
+				if strings.Contains(strings.ToLower(line), "error:") || strings.HasPrefix(line, "error[") {
+					lines = []string{line}
+					break
+				}
+			}
+		}
+		if len(lines) > 0 && message != "" {
+			summary := []rune(strings.TrimSpace(lines[len(lines)-1]))
+			if len(summary) > 480 {
+				summary = summary[:480]
+			}
+			frame["message"] = string(summary)
+		}
+	}
+	w.channel.SendJSON(frame)
 }

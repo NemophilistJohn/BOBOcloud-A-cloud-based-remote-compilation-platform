@@ -136,20 +136,14 @@
     }
   }
 
-  function hasTaskProblemMatcher(taskExecution) {
-    var matcher = taskExecution && taskExecution.problemMatcher;
-    if (Array.isArray(matcher)) return matcher.length > 0;
-    return Boolean(matcher);
+  function revealRunPanel() {
+    if (typeof BOBO.switchToPanel === 'function') BOBO.switchToPanel('output');
+    else if (BOBO.workbench) BOBO.workbench.revealPanel?.();
   }
 
   function applyTaskPresentation(taskExecution) {
     var presentation = taskExecution && taskExecution.presentation || {};
     if (presentation.clear === true) BOBO.clearRunOutput();
-    var reveal = presentation.reveal || 'always';
-    var shouldReveal = reveal === 'always' || (reveal === 'silent' && !hasTaskProblemMatcher(taskExecution));
-    if (!shouldReveal) return;
-    if (typeof BOBO.switchToPanel === 'function') BOBO.switchToPanel('output');
-    else if (BOBO.workbench && typeof BOBO.workbench.revealPanel === 'function') BOBO.workbench.revealPanel();
     if (presentation.focus === true) {
       var outputPanel = document.getElementById('panel-output');
       if (outputPanel && typeof outputPanel.focus === 'function') {
@@ -474,7 +468,7 @@
     if (global.api && global.api.setArtifactRunContext && runContext) {
       try { await global.api.setArtifactRunContext({ clear: true, runNonce: runContext.nonce }); } catch (e) {}
     }
-    setRunControlsIdle();
+    refreshRunControls();
   }
 
   function markWorkspaceChanged() {
@@ -564,6 +558,7 @@
     syncInFlight = true;
     syncOperation = operation;
     var operationPromise = doSyncWithServerInternal(verbose, operation, runContext).then(function(result) {
+      if (runContext && operation.error) runContext.syncError = String(operation.error.message || operation.error);
       if (BOBO.workspaceSyncStatus && syncStatusContext) {
         BOBO.workspaceSyncStatus.finishSync(syncStatusContext, {
           success: result === true && !operation.error,
@@ -626,6 +621,7 @@
         return false;
       }
       if (!checkResult.success) {
+        operation.error = checkResult.error;
         // Quota exceeded: show error and open Server Projects panel
         if (checkResult.error && checkResult.error.toLowerCase().indexOf('quota') !== -1) {
           BOBO.updateRunOutput('[Error] ' + checkResult.error);
@@ -648,6 +644,7 @@
           (S.runIdentityEpoch || 0) !== syncIdentityEpoch) return false;
 
       if (!result.success) {
+        operation.error = result.error.message;
         if (verbose) BOBO.updateRunOutput('Sync failed: ' + result.error.message);
         if (result.error.type === 'BINARY_NOT_FOUND') {
           if (verbose) BOBO.updateRunOutput(tr('The bundled rclone is unavailable. Restart BOBOCLOUD or choose another installation in Server settings.'));
@@ -731,6 +728,7 @@
       throw error;
     }
     if (S.workspaceRoot !== rootPath || (S.workspaceGeneration || 0) !== generation) return;
+    if (runContext && (runContext.nonce !== runNonceSequence || !isRunEnvironmentCurrent(runContext))) return;
     if (tree && BOBO.workspace) BOBO.workspace.renderTree(tree);
   }
 
@@ -769,6 +767,7 @@
     if (S.workspaceTransitionLocked) return false;
     var active = S.tabs.find(function(t) { return t.path === S.activeTabPath; });
     if (!active) {
+      revealRunPanel();
       BOBO.updateRunOutput('Open a runnable source file before starting a run.');
       return false;
     }
@@ -799,7 +798,10 @@
   }
 
   async function runCodeOnServer(filePath) {
-    if (BOBO.realtime && BOBO.realtime.isActive()) return BOBO.realtime.run(filePath).catch(function(error) { BOBO.toast.error(error.message); return false; });
+    if (BOBO.realtime && BOBO.realtime.isActive()) {
+      revealRunPanel();
+      return BOBO.realtime.run(filePath).catch(function(error) { BOBO.toast.error(error.message); return false; });
+    }
     return runOnServer({ filePath: filePath, taskExecution: null });
   }
 
@@ -885,6 +887,7 @@
     var taskProblemFragments = Object.create(null);
     var presentationApplied = false;
     var isProjectTask = Boolean(taskExecution || taskRequest);
+    if (options.owner !== 'dap-lifecycle') revealRunPanel();
     var cloudFeature = isProjectTask ? 'tasks' : 'run';
     if (S.workspaceTransitionLocked) {
       settleTaskExecution(executionHandle, { success: false, cancelled: true, code: 'workspace-transition', message: tr('Project task was cancelled.') });
@@ -1096,9 +1099,9 @@
       }
       if (!syncSuccess) {
         finishRunPreparation(runContext);
-        finishRunOutput({ success: false, message: tr('Workspace synchronization failed.') }, runContext);
+        finishRunOutput({ success: false, message: runContext.syncError || tr('Workspace synchronization failed.') }, runContext);
         BOBO.updateRunOutput('Error: Failed to sync with server before running');
-        settleTaskExecution(executionHandle, { success: false, code: 'sync-failed', message: tr('Workspace synchronization failed.') });
+        settleTaskExecution(executionHandle, { success: false, code: 'sync-failed', message: runContext.syncError || tr('Workspace synchronization failed.') });
         return false;
       }
 
@@ -1179,7 +1182,7 @@
         requestPayload.runArgs = rc.runArgs.length > 0 ? rc.runArgs : undefined;
         requestPayload.buildTarget = rc.buildTarget || undefined;
       }
-      var runResult = await BOBO.sendToServer(taskExecution ? 'runTask' : 'runCode', requestPayload);
+      var runResult = await BOBO.sendToServer(taskExecution ? 'runTask' : 'runCode', requestPayload, { quiet: true });
       if (!isRunContextCurrent(runContext)) {
         settleTaskExecution(executionHandle, { success: false, cancelled: true, code: 'context-changed', message: tr('Project task was cancelled.'), runId: runId });
         return false;
@@ -1197,7 +1200,7 @@
         BOBO.updateRunOutput('\n=== RUN FAILED ===');
         if (runResult.error) BOBO.updateRunOutput('Error: ' + runResult.error);
         finishRunOutput({ success: false, message: String(runResult.error || '') }, runContext);
-        settleTaskExecution(executionHandle, { success: false, code: String(runResult.code || 'run-rejected'), message: String(runResult.error || ''), runId: runId });
+        settleTaskExecution(executionHandle, { success: false, code: String(runResult.errorCode || runResult.code || 'run-rejected'), message: String(runResult.error || ''), runId: runId });
         await cancelActiveRun();
         return false;
       }
@@ -1244,19 +1247,11 @@
           resolve(true);
         };
 
-        // stdin 输入框显示时机：
-        //   - 收到 stdout 时立即显示（此时程序提示文字已出现在输出面板，如 input("plz...") 的提示）
-        //   - 兜底：收到 run: 阶段状态后 300ms 仍无 stdout，也显示（处理 scanf 无提示的场景）
-        var stdinShown = false;
-        var stdinFallbackTimer = null;
         var interactiveTaskStage = taskInteractiveStage(taskExecution);
-
-        function showStdinOnce() {
-          if (stdinShown) return;
-          stdinShown = true;
-          if (stdinFallbackTimer) { clearTimeout(stdinFallbackTimer); stdinFallbackTimer = null; }
-          showStdinInput(socket);
-        }
+        var lastStderr = '';
+        var stderrStage = '';
+        var stderrFragment = '';
+        var artifactError = '';
 
         socket.onmessage = async function(event) {
           if (!isRunContextCurrent(runContext)) return;
@@ -1265,10 +1260,13 @@
             if (payload.type === 'status' && payload.message) {
               if (BOBO.runOutput && typeof BOBO.runOutput.handleStatus === 'function') BOBO.runOutput.handleStatus(payload, runContext.outputSessionId);
               else BOBO.updateRunOutput(payload.message);
-              // run 步骤开始：启动兜底计时器（300ms 后若无 stdout 则显示输入框）
-              if (payload.stage && ((!taskExecution && payload.stage.indexOf('run:') === 0) || payload.stage === interactiveTaskStage) && !stdinShown) {
-                stdinFallbackTimer = setTimeout(showStdinOnce, 300);
+              if (payload.stage && ((!taskExecution && payload.stage.startsWith('run:')) || payload.stage === interactiveTaskStage)) {
+                enableManualInput(socket, runId);
               }
+            }
+            if (payload.type === 'inputWait') {
+              if (payload.waiting) showStdinInput(socketInput(socket, runId), payload.waitId, payload.timeoutMs);
+              else hideStdinInput(payload.waitId);
             }
             if (payload.type === 'stdout' && payload.line !== undefined && !S.activeRunCancelled) {
               var stdoutOptions = streamOutputOptions(payload, 'stdout');
@@ -1278,10 +1276,13 @@
                 BOBO.updateRunOutput(payload.line, stdoutOptions || undefined);
               }
               consumeTaskProblemOutput(taskProblemSession, taskProblemFragments, payload);
-              // 程序有输出（如 input() 的提示文字）：立即显示输入框
-              if (!taskExecution || payload.stage === interactiveTaskStage) showStdinOnce();
+
             }
             if (payload.type === 'stderr' && payload.line !== undefined && !S.activeRunCancelled) {
+              if (stderrStage !== payload.stage || !payload.append || payload.replace) stderrFragment = '';
+              stderrStage = payload.stage;
+              stderrFragment = (stderrFragment + String(payload.line)).slice(-2048);
+              if (stderrFragment.trim()) lastStderr = stderrFragment.trim().slice(-480);
               var stderrOptions = streamOutputOptions(payload, 'stderr');
               BOBO.updateRunOutput(stderrOptions ? payload.line : '[stderr] ' + payload.line, stderrOptions || undefined);
               consumeTaskProblemOutput(taskProblemSession, taskProblemFragments, payload);
@@ -1292,6 +1293,7 @@
               if (write) {
                 artifactWrites.push(Promise.resolve(write).catch(function(err) {
                   artifactFailures += 1;
+                  artifactError = err.message;
                   BOBO.updateRunOutput('Artifact save failed: ' + err.message);
                 }));
               }
@@ -1304,10 +1306,10 @@
                 } else if (artifactPaths.size > 0) {
                   runOutputPhase('artifacts', tr('Artifacts processed: {count}', { count: artifactPaths.size }), { stage: 'artifact' }, runContext);
                 }
-                try {
-                  await refreshWorkspaceTree(runContext);
-                } catch (error) {
-                  BOBO.updateRunOutput('Workspace refresh failed: ' + error.message);
+                if (artifactPaths.size > 0) {
+                  void refreshWorkspaceTree(runContext).catch(function(error) {
+                    if (isRunEnvironmentCurrent(runContext)) BOBO.updateRunOutput('Workspace refresh failed: ' + error.message);
+                  });
                 }
               });
               await artifactFinalization;
@@ -1323,14 +1325,14 @@
                 await Promise.all(artifactWrites);
                 if (!isRunContextCurrent(runContext)) return;
                 var artifactMessage = artifactFailures > 0
-                  ? tr('Run completed, but {count} artifact(s) could not be saved.', { count: artifactFailures })
+                  ? tr('Run completed, but {count} artifact(s) could not be saved.', { count: artifactFailures }) + ' ' + artifactError
                   : '';
                 var finalSuccess = payload.success === true && artifactFailures === 0;
-                var finalMessage = artifactMessage || String(payload.message || lastRunError || '');
+                var finalMessage = [!payload.success && runErrorText(payload, lastRunError || lastStderr), artifactMessage].filter(Boolean).join(' ');
                 settleTaskExecution(executionHandle, {
                   success: finalSuccess,
                   returnCode: Number(payload.returncode),
-                  code: finalSuccess ? 'completed' : (artifactFailures > 0 ? 'artifact-save-failed' : 'task-failed'),
+                  code: finalSuccess ? 'completed' : (artifactFailures > 0 ? 'artifact-save-failed' : (payload.code || 'task-failed')),
                   message: finalMessage,
                   runId: runId
                 });
@@ -1345,7 +1347,6 @@
                 bestEffort(function() {
                   if (S.setupCommands.length > 0 && BOBO.lsp && typeof BOBO.lsp.dependenciesChanged === 'function') BOBO.lsp.dependenciesChanged();
                 });
-                if (stdinFallbackTimer) { clearTimeout(stdinFallbackTimer); stdinFallbackTimer = null; }
                 bestEffort(hideStdinInput);
                 bestEffort(function() { finishTaskProblemOutput(taskProblemSession, taskProblemFragments); });
                 try { await clearRunContext(runContext, runId); } finally { try { socket.close(); } catch (_) {} }
@@ -1359,11 +1360,11 @@
               }
               resultReceived = true;
               streamErrorReported = true;
-              lastRunError = String(payload.message);
+              lastRunError = runErrorText(payload);
               terminalFinalization = (async function() {
                 await artifactFinalization;
                 if (!isRunContextCurrent(runContext)) return;
-                settleTaskExecution(executionHandle, { success: false, code: String(payload.code || 'stream-error'), message: payload.message, runId: runId });
+                settleTaskExecution(executionHandle, { success: false, code: String(payload.code || 'stream-error'), message: lastRunError, runId: runId });
                 bestEffort(function() { finishRunOutput({ success: false, message: lastRunError }, runContext); });
                 bestEffort(function() { BOBO.updateRunOutput('Error: ' + payload.message); });
                 bestEffort(function() { finishTaskProblemOutput(taskProblemSession, taskProblemFragments); });
@@ -1389,7 +1390,6 @@
         socket.onclose = function() {
           clearTimeout(timeoutId);
           if (!settled) { settled = true; resolve(false); }
-          if (stdinFallbackTimer) { clearTimeout(stdinFallbackTimer); stdinFallbackTimer = null; }
           if (terminalFinalization) {
             Promise.resolve(terminalFinalization).catch(function(error) {
               bestEffort(function() { BOBO.updateRunOutput('Run finalization failed: ' + error.message); });
@@ -1434,47 +1434,86 @@
     }
   }
 
-  // ──── Interactive stdin (input()/scanf/etc.) ────
-  // 运行中显示输入框，用户输入文本按 Enter 后通过 WS 发送给进程的 stdin。
+  var inputTimer = null;
+  var activeWaitId = 0;
 
-  function showStdinInput(socket) {
+  function runErrorText(payload, fallback) {
+    var labels = {
+      stdin_timeout: 'Program stopped after 40 seconds waiting for input.',
+      process_timeout: 'Program exceeded its execution time limit.',
+      queue_full: 'The server queue is full. Try again later.',
+      owner_queue_full: 'Your account has reached its queued run limit.',
+      project_queue_full: 'This project has reached its queued run limit.',
+      queue_timeout: 'Timed out waiting for execution resources.',
+      draining: 'The server is draining and cannot accept this run.',
+      impossible_resource: 'This run requires more resources than the node provides.',
+      insufficient_resources: 'Insufficient execution resources.'
+    };
+    var label = labels[payload.code];
+    return label ? tr(label) : String(payload.message || fallback || '');
+  }
+
+  function enableManualInput(socket, runId) {
+    var button = document.getElementById('stdin-manual');
+    if (!button) return;
+    button.hidden = false;
+    button.onclick = function() { showStdinInput(socketInput(socket, runId), 0, 0); };
+  }
+
+  function socketInput(socket, runId) {
+    return function(data, waitId) {
+      if (socket !== S.activeRunSocket || runId !== S.activeRunId || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: 'stdin', runId: runId, waitId: waitId, data: data }));
+      return true;
+    };
+  }
+
+  function showStdinInput(send, waitId, timeoutMs) {
     var row = document.getElementById('stdin-input-row');
     var input = document.getElementById('stdin-input');
     if (!row || !input) return;
+    var alreadyEditing = row.style.display !== 'none';
+    hideStdinInput();
+    activeWaitId = waitId;
     row.style.display = '';
-    input.value = '';
+    if (!alreadyEditing) input.value = '';
     input.disabled = false;
-
-    // 移除旧监听器（避免累积绑定）
-    var newInput = input.cloneNode(true);
-    input.parentNode.replaceChild(newInput, input);
-
-    newInput.addEventListener('keydown', function(e) {
-      if (e.key !== 'Enter') return;
+    var deadline = Date.now() + timeoutMs;
+    var notice = document.getElementById('stdin-countdown');
+    function tick() {
+      if (notice) notice.textContent = tr('Waiting for input · {seconds}s remaining', { seconds: Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) });
+    }
+    if (waitId && notice) {
+      notice.hidden = false;
+      tick();
+      inputTimer = setInterval(tick, 250);
+    }
+    input.onkeydown = function(e) {
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.repeat) return;
       e.preventDefault();
-      var text = newInput.value;
-      if (!text && e.shiftKey) return; // 空行+Shift 不发送
-      // 发送到服务端进程 stdin（追加换行符，模拟终端行为）
-      var data = text + '\n';
       try {
-        if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: 'stdin', runId: S.activeRunId, data: data }));
-        }
-      } catch (err) {
-        BOBO.updateRunOutput('[stdin send error: ' + err.message + ']');
-      }
-      // echo：在输出面板显示用户输入（本地回显，不靠服务端返回）
-      BOBO.updateRunOutput('› ' + text);
-      newInput.value = '';
-    });
-
-    // 点击输出区域时自动聚焦到输入框
-    setTimeout(function() { newInput.focus(); }, 50);
+        if (!send(input.value + '\n', waitId)) return;
+        BOBO.updateRunOutput(input.value);
+        hideStdinInput();
+        if (S.activeRunSocket) enableManualInput(S.activeRunSocket, S.activeRunId);
+      } catch (err) { BOBO.updateRunOutput(err.message); }
+    };
+    input.focus({ preventScroll: true });
+    row.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
   }
 
-  function hideStdinInput() {
+  function hideStdinInput(waitId) {
+    if (waitId && activeWaitId !== waitId) return;
+    activeWaitId = 0;
+    if (inputTimer !== null) { clearInterval(inputTimer); inputTimer = null; }
     var row = document.getElementById('stdin-input-row');
+    var input = document.getElementById('stdin-input');
+    var notice = document.getElementById('stdin-countdown');
+    var button = document.getElementById('stdin-manual');
     if (row) row.style.display = 'none';
+    if (input) input.onkeydown = null;
+    if (notice) notice.hidden = true;
+    if (button) { button.hidden = true; button.onclick = null; }
   }
 
   // ──── Server settings ────
@@ -1512,6 +1551,9 @@
 
     // Run
     runActive: runActive,
+    showStdinInput: showStdinInput,
+    hideStdinInput: hideStdinInput,
+    runErrorText: runErrorText,
     runCodeOnServer: runCodeOnServer,
     runProjectTask: runProjectTask,
     canRerunLastProjectTask: canRerunLastProjectTask,

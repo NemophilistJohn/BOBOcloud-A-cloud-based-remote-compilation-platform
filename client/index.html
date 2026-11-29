@@ -506,14 +506,11 @@
         <div id="run-summary" class="run-summary" data-state="running" role="status" aria-live="polite" hidden>
           <span class="run-summary-indicator" aria-hidden="true"></span>
           <span id="run-summary-title" class="run-summary-title">Cloud run</span>
-          <span id="run-summary-phase" class="run-summary-phase">Preparing</span>
+          <span class="run-phase-container"><span id="run-summary-phase" class="run-summary-phase">Preparing</span><span id="stdin-countdown" hidden></span></span>
           <span id="run-summary-meta" class="run-summary-meta"></span>
         </div>
-        <div id="run-log">[Ready] Open a folder and select a file to begin.</div>
-        <div id="stdin-input-row" class="stdin-input-row" style="display:none">
-          <span class="stdin-prompt">&gt;</span>
-          <input id="stdin-input" type="text" placeholder="Type input and press Enter (for input()/scanf/etc.)">
-        </div>
+        <div class="run-transcript"><span id="run-log">[Ready] Open a folder and select a file to begin.</span><span id="stdin-input-row" class="stdin-input-row" style="display:none"><input id="stdin-input" type="text" autocomplete="off" spellcheck="false" aria-label="Program input"></span></div>
+        <button type="button" id="stdin-manual" hidden data-i18n="Enter program input">Enter program input</button>
       </div>
       <div id="panel-terminal" class="panel-content" role="tabpanel">
         <div id="terminal-context" class="terminal-context" data-state="idle" role="status">

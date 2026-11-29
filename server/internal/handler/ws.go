@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/auth"
 	"bobocloud-server/internal/buildcache"
 	"bobocloud-server/internal/collab"
@@ -226,6 +227,9 @@ func (h *WSHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	runCtx, cancelRun := context.WithTimeout(r.Context(), h.Config.ExecutionMaxSessionDuration())
 	defer cancelRun()
 
+	runCtx, inputWait, stopInput := withRunInput(runCtx, channel)
+	defer stopInput()
+
 	// stdin 管道：客户端发 {type:"stdin", data:"..."} 时写入 stdinWrite，
 	// 进程从 stdinRead 读取（Python input() / C scanf 等交互式输入）。
 	// 使用 os.Pipe 而非 io.Pipe：io.Pipe 会导致 exec 包启动 copy goroutine，
@@ -252,7 +256,7 @@ func (h *WSHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	//   - cancel -> 取消运行上下文
 	//   - stdin  -> 写入 stdinWrite 转发给进程 stdin
 	// 连接关闭时 ReadMessage 报错自动退出，defer 关闭 stdinWrite。
-	go readRunMessages(conn, msg.RunID, stdinQueue, cancelRun)
+	go readRunMessages(conn, msg.RunID, stdinQueue, cancelRun, inputWait)
 
 	var stdinReader io.Reader
 	if stdinRead != nil {
@@ -360,7 +364,15 @@ func runHistoryStatus(result *model.RunResult) string {
 	return "completed"
 }
 
-func readRunMessages(conn *websocket.Conn, runID string, stdinQueue *stdinWriteQueue, cancelRun context.CancelFunc) {
+func withRunInput(ctx context.Context, channel *session.RunChannel) (context.Context, *runinput.Wait, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	ctx, w := runinput.WithWait(ctx, func(id int, waiting bool) {
+		channel.SendJSON(map[string]any{"type": "inputWait", "waitId": id, "waiting": waiting, "timeoutMs": runinput.WaitLimit.Milliseconds(), "expiresAt": time.Now().Add(runinput.WaitLimit).UnixMilli()})
+	}, cancel)
+	return ctx, w, func() { cancel(nil) }
+}
+
+func readRunMessages(conn *websocket.Conn, runID string, stdinQueue *stdinWriteQueue, cancelRun context.CancelFunc, inputWait *runinput.Wait) {
 	if stdinQueue != nil {
 		defer stdinQueue.Stop()
 	}
@@ -382,7 +394,16 @@ func readRunMessages(conn *websocket.Conn, runID string, stdinQueue *stdinWriteQ
 			cancelRun()
 			return
 		case "stdin":
-			if stdinQueue != nil && !stdinQueue.Enqueue(message.Data) {
+			if stdinQueue == nil || (message.RunID != "" && message.RunID != runID) {
+				continue
+			}
+			accepted := true
+			if inputWait != nil {
+				accepted = inputWait.Submit(message.WaitID, message.Data, stdinQueue.Enqueue)
+			} else {
+				accepted = stdinQueue.Enqueue(message.Data)
+			}
+			if !accepted {
 				slog.Warn("Process stdin queue is full; cancelling run", "runId", runID)
 				cancelRun()
 				return
@@ -413,7 +434,7 @@ func (h *WSHandler) runCodeTask(ctx context.Context, runID string, sess *model.R
 	fail := func(msg string) {
 		output.WriteError(msg)
 		output.WriteResult(false, 1)
-		runResult = &model.RunResult{Success: false, ReturnCode: 1}
+		runResult = &model.RunResult{Success: false, ReturnCode: 1, Stderr: msg}
 	}
 	// 入口文件统一为 slash 相对路径（Windows 客户端会发反斜杠路径）
 	entryRel := strings.ReplaceAll(sess.FilePath, "\\", "/")
@@ -483,7 +504,8 @@ func (h *WSHandler) runCodeTask(ctx context.Context, runID string, sess *model.R
 		admissionRuntimeID, plugin.Language(), admissionRuntimeImage, useDocker,
 	)
 	if resourceErr != nil {
-		fail(resourcePressureMessage)
+		failRunAdmission(output, resourceErr)
+		runResult = &model.RunResult{ReturnCode: 1, Stderr: resourceErr.Error()}
 		return
 	}
 	cleanupGate.Add(func() { releaseHandlerResource(resourceLease) })
@@ -1034,7 +1056,7 @@ func (h *WSHandler) runCodeTask(ctx context.Context, runID string, sess *model.R
 	output.WriteArtifactEnd()
 
 	applyRunTerminationStatus(ctx, result)
-	output.WriteResult(result.Success, result.ReturnCode)
+	output.WriteRunResult(result)
 	slog.Info("Run completed", "run_id", runID, "duration_ms", time.Since(taskStarted).Milliseconds(), "success", result.Success)
 	if ctx.Err() == nil && dependencySetupPassed && h.LSP != nil && h.DependencyViews != nil && sess.TeamID != "" {
 		scope := lsp.DependencyRefreshScope{
@@ -1103,6 +1125,11 @@ func applyRunTerminationStatus(ctx context.Context, result *model.RunResult) {
 	}
 	cause := context.Cause(ctx)
 	switch {
+	case errors.Is(cause, runinput.ErrTimeout):
+		result.TimedOut = true
+		result.Success = false
+		result.ReturnCode = 124
+		result.Stderr = runinput.ErrTimeout.Error()
 	case errors.Is(cause, context.DeadlineExceeded):
 		result.TimedOut = true
 		result.Success = false

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/model"
 	"bobocloud-server/internal/ringbuffer"
 	"bobocloud-server/internal/session"
@@ -63,7 +64,8 @@ func StreamProcess(ctx context.Context, command []string, workDir string, output
 	}
 
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
-	cmd.Dir = workDir
+	configureProcessCancellation(cmd)
+ cmd.Dir = workDir
 
 	if len(extraEnv) > 0 {
 		cmd.Env = os.Environ()
@@ -95,6 +97,10 @@ func StreamProcess(ctx context.Context, command []string, workDir string, output
 		return &model.RunResult{Success: false, ReturnCode: 1}
 	}
 
+	if stdin != nil && runinput.From(ctx) != nil {
+		defer runinput.Watch(ctx, runinput.ProcessProbe(cmd.Process.Pid))()
+	}
+
 	stdoutLines := ringbuffer.New(outputRetentionLimit())
 	stderrLines := ringbuffer.New(outputRetentionLimit())
 	var wg sync.WaitGroup
@@ -114,7 +120,7 @@ func StreamProcess(ctx context.Context, command []string, workDir string, output
 	wg.Wait()
 
 	err = cmd.Wait()
-	timedOut := ctx.Err() == context.DeadlineExceeded
+	timedOut := context.Cause(ctx) == context.DeadlineExceeded
 	if timedOut {
 		output.WriteStderr(fmt.Sprintf("[%s] Process timed out", stage), stage)
 	}

@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bobocloud-server/internal/session"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -96,4 +98,18 @@ func writeResourcePressure(w http.ResponseWriter) {
 	writeJSON(w, http.StatusServiceUnavailable, model.Response{
 		Success: false, Error: resourcePressureMessage, ErrorCode: resourcePressureErrorCode,
 	})
+}
+
+func failRunAdmission(output *session.WebSocketWriter, err error) {
+	code := "resource_pressure"
+	var admission *resourcecontrol.AdmissionError
+	var rejection *resourcegovernor.Rejection
+	if errors.As(err, &admission) {
+		code = string(admission.Code)
+	} else if errors.As(err, &rejection) {
+		code = string(rejection.Code)
+	}
+	output.WriteCodedError(code, err.Error())
+	output.WriteArtifactEnd()
+	output.WriteResult(false, 1)
 }

@@ -17,6 +17,8 @@ import (
 
 type realtimeWireMessage struct {
 	collab.RealtimeOperation
+	RunID     string         `json:"runId,omitempty"`
+	WaitID    int            `json:"waitId,omitempty"`
 	Token     string         `json:"token,omitempty"`
 	TeamID    string         `json:"teamId,omitempty"`
 	ProjectID string         `json:"projectId,omitempty"`
@@ -124,7 +126,7 @@ func (h *WSHandler) HandleCollaborationWebSocket(w http.ResponseWriter, r *http.
 				reply = map[string]any{"type": "ack", "requestId": msg.RequestID}
 			}
 		case "stdin", "cancelRun":
-			err = h.Collaboration.ControlRealtimeRun(user.ID, join.TeamID, join.ProjectID, msg.Epoch, msg.Type, msg.Data)
+			err = h.Collaboration.ControlRealtimeRun(user.ID, join.TeamID, join.ProjectID, msg.Epoch, msg.Type, msg.Data, msg.RunID, msg.WaitID)
 			if err == nil {
 				reply = map[string]any{"type": "ack", "requestId": msg.RequestID}
 			}
@@ -249,24 +251,27 @@ func (h *WSHandler) startRealtimeRun(socketCtx context.Context, user *auth.User,
 	if sess.Task != nil {
 		target.TaskLabel, target.TaskKind = sess.Task.Label, sess.Task.Kind
 	}
-	if err = h.Collaboration.BeginRealtimeRun(user.ID, teamID, projectID, epoch, runID, cancel, func(data string) error {
-		if !queue.Enqueue(data) {
+	channel := session.NewBroadcastRunChannel(runID, func(event any) bool {
+		h.Collaboration.PublishRealtimeRunEvent(teamID, projectID, runID, event)
+		return true
+	})
+	runCtx, inputWait, stopInput := withRunInput(runCtx, channel)
+	if err = h.Collaboration.BeginRealtimeRun(user.ID, teamID, projectID, epoch, runID, cancel, func(waitID int, data string) error {
+		if !inputWait.Submit(waitID, data, queue.Enqueue) {
 			return fmt.Errorf("shared stdin queue full")
 		}
 		return nil
 	}, target); err != nil {
+		stopInput()
 		_ = h.Sessions.Delete(runID)
 		queue.Stop()
 		_ = read.Close()
 		cleanup()
 		return err
 	}
-	channel := session.NewBroadcastRunChannel(runID, func(event any) bool {
-		h.Collaboration.PublishRealtimeRunEvent(teamID, projectID, runID, event)
-		return true
-	})
 	go func() {
 		defer cleanup()
+		defer stopInput()
 		defer queue.Stop()
 		defer read.Close()
 		defer channel.Close()
