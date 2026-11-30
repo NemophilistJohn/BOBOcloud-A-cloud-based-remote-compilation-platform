@@ -12,10 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
-	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/auth"
 	"bobocloud-server/internal/buildcache"
 	"bobocloud-server/internal/collab"
@@ -30,6 +28,7 @@ import (
 	"bobocloud-server/internal/personalcache"
 	"bobocloud-server/internal/resourcecontrol"
 	"bobocloud-server/internal/ringbuffer"
+	"bobocloud-server/internal/runinput"
 	"bobocloud-server/internal/runner"
 	"bobocloud-server/internal/safefile"
 	"bobocloud-server/internal/security"
@@ -52,29 +51,29 @@ var wsUpgrader = websocket.Upgrader{
 
 // WSHandler 处理 WebSocket 连接
 type WSHandler struct {
-	Config             *config.Config
-	Sessions           storage.SessionStore
-	Channels           *session.ChannelManager
-	DockerPool         *docker.Pool
-	Plugins            *runner.PluginRegistry // 语言插件注册表（编译/运行计划由插件生成）
-	Security           security.Policy
-	AuthEnabled        bool
-	RunHistory         storage.RunHistoryStore // BoltDB 运行历史（nil 时不保存）
-	Authenticator      auth.Authenticator      // 终端 WebSocket 认证（可为 nil）
-	UserStore          auth.UserStore          // 终端 WebSocket 用户查找（可为 nil）
-	AuthSessions       auth.AuthSessionStore   // 终端 WebSocket 会话验证（可为 nil）
-	Collaboration      *collab.Manager
-	BuildCache         *buildcache.Manager
-	LSP                *lsp.Manager
-	DependencyViews    *lsp.DependencyRegistry
-	Lifecycle          *lifecycle.Manager
-	PersonalCache      *personalcache.Manager
-	RuntimeMetadata    RuntimeMetadataProvider
-	Metrics            *metrics.Registry
-	Resources          *resourcecontrol.Controller
-	Accepting          func() bool
-	AcquireWork        func(string) (func(), error)
-	notebookContainers atomic.Int32
+	Config                 *config.Config
+	Sessions               storage.SessionStore
+	Channels               *session.ChannelManager
+	DockerPool             *docker.Pool
+	RuntimeDependencyQuery func(context.Context, string, string, string, string, lsp.DependencyAPIQuery) (lsp.DependencyAPIIndexPage, error)
+	Plugins                *runner.PluginRegistry // 语言插件注册表（编译/运行计划由插件生成）
+	Security               security.Policy
+	AuthEnabled            bool
+	RunHistory             storage.RunHistoryStore // BoltDB 运行历史（nil 时不保存）
+	Authenticator          auth.Authenticator      // 终端 WebSocket 认证（可为 nil）
+	UserStore              auth.UserStore          // 终端 WebSocket 用户查找（可为 nil）
+	AuthSessions           auth.AuthSessionStore   // 终端 WebSocket 会话验证（可为 nil）
+	Collaboration          *collab.Manager
+	BuildCache             *buildcache.Manager
+	LSP                    *lsp.Manager
+	DependencyViews        *lsp.DependencyRegistry
+	Lifecycle              *lifecycle.Manager
+	PersonalCache          *personalcache.Manager
+	RuntimeMetadata        RuntimeMetadataProvider
+	Metrics                *metrics.Registry
+	Resources              *resourcecontrol.Controller
+	Accepting              func() bool
+	AcquireWork            func(string) (func(), error)
 }
 
 // observeStage records an optional bounded timing sample for a WebSocket
@@ -501,7 +500,7 @@ func (h *WSHandler) runCodeTask(ctx context.Context, runID string, sess *model.R
 	}
 	resourceLease, resourceErr := acquireHandlerRuntimeResource(
 		ctx, h.Resources, resourcecontrol.WorkloadRun, sess.UserID, runSessionResourceScope(sess), runID,
-		admissionRuntimeID, plugin.Language(), admissionRuntimeImage, useDocker,
+		admissionRuntimeID, plugin.Language(), admissionRuntimeImage,
 	)
 	if resourceErr != nil {
 		failRunAdmission(output, resourceErr)

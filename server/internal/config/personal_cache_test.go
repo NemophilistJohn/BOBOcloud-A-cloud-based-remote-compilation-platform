@@ -10,7 +10,7 @@ import (
 func TestPersonalCacheDefaultsAndValidation(t *testing.T) {
 	cfg := Default()
 	if cfg.PersonalCacheMaxGenerations != 2 || !cfg.PersonalBuildCacheEnabled || cfg.PersonalBuildResultReuse != PersonalBuildResultReuseCompileOnly ||
-		cfg.RunOutputRetainedBytes <= 0 || cfg.DockerQueueSize != 50 ||
+		cfg.RunOutputRetainedBytes <= 0 ||
 		cfg.PersonalPersistMaxFiles != 250_000 || cfg.PersonalPersistReservationFiles != 10_000 {
 		t.Fatalf("defaults = %+v", cfg)
 	}
@@ -149,5 +149,21 @@ func TestPersonalCacheRetentionCanDisableAgeEviction(t *testing.T) {
 	}
 	if cfg.PersonalPersistRetentionDays != 0 || cfg.PersonalPersistRetention() != 0 {
 		t.Fatalf("zero retention was not preserved: days=%d duration=%v", cfg.PersonalPersistRetentionDays, cfg.PersonalPersistRetention())
+	}
+}
+
+func TestRetiredDockerQueueConfigurationIsIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"docker_queue_size":1,"docker_queue_timeout_seconds":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOBOCLOUD_DOCKER_QUEUE_SIZE", "1")
+	t.Setenv("BOBOCLOUD_DOCKER_QUEUE_TIMEOUT_SECONDS", "1")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DockerMaxConcurrentStarts != Default().DockerMaxConcurrentStarts {
+		t.Fatal("retired queue config changed Docker startup limit")
 	}
 }

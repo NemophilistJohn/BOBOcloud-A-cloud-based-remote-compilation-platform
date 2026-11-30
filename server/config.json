@@ -1,6 +1,6 @@
 {
   "_comment": "══════════ BOBOCLOUD Server 配置文件 ══════════",
-  "_comment_note": "支持环境变量覆盖：BOBOCLOUD_DATA_DIR, BOBOCLOUD_SERVER_ROOT, BOBOCLOUD_HTTP_PORT, BOBOCLOUD_WS_PORT, BOBOCLOUD_LOG_LEVEL, BOBOCLOUD_AUTH_ENABLED, BOBOCLOUD_ADMIN_API_KEY, BOBOCLOUD_MAX_CONTAINERS, BOBOCLOUD_TLS_REQUIRED, BOBOCLOUD_TLS_ENABLED, BOBOCLOUD_TLS_CERT_FILE, BOBOCLOUD_TLS_KEY_FILE",
+  "_comment_note": "支持环境变量覆盖：BOBOCLOUD_DATA_DIR, BOBOCLOUD_SERVER_ROOT, BOBOCLOUD_HTTP_PORT, BOBOCLOUD_WS_PORT, BOBOCLOUD_LOG_LEVEL, BOBOCLOUD_AUTH_ENABLED, BOBOCLOUD_ADMIN_API_KEY, BOBOCLOUD_DOCKER_MAX_CONCURRENT_STARTS, BOBOCLOUD_TLS_REQUIRED, BOBOCLOUD_TLS_ENABLED, BOBOCLOUD_TLS_CERT_FILE, BOBOCLOUD_TLS_KEY_FILE",
 
   "_section_network": "────────── 网络配置 ──────────",
   "server_root": "/shareOnling",
@@ -39,10 +39,10 @@
   "_section_docker_pool": "────────── Docker 容器池 ──────────",
   "docker_hot_pool_size": 2,
   "_docker_hot_pool_size": "每种镜像预创建的热容器数量（L1 缓存），增大可减少冷启动延迟但占用更多资源",
-  "docker_max_containers": 20,
-  "_docker_max_containers": "全局最大并发容器数，超出后新请求进入排队等待",
+  "docker_max_concurrent_starts": 4,
+  "_docker_max_concurrent_starts": "Docker 创建与启动操作的最大并发数，不限制存活容器总数；资源准入统一由资源治理控制",
   "docker_max_idle": 5,
-  "_docker_max_idle": "每种镜像允许的最大空闲容器数（LRU 淘汰触发阈值），超出时按最久未使用优先级销毁",
+  "_docker_max_idle": "每种镜像允许的最大空闲容器数（LRU 淘汰触发阈值），同时限制全局预热缓存容器数；不限制运行中的容器总数",
   "docker_memory_limit": "512m",
   "_docker_memory_limit": "每个容器的内存限制（Docker --memory 参数）",
   "docker_cpu_limit": "1.0",
@@ -66,10 +66,6 @@
   "_docker_readonly_rootfs": "只读根文件系统（--read-only + /tmp /workspace /home 的 tmpfs）。实验性：默认关闭，确认所有运行时正常后再开启以获得额外防御深度。",
   "docker_container_reset_strategy": "verified",
   "_docker_container_reset_strategy": "容器回池策略：verified 在确认只剩 docker-init/tail 受管基线进程时仅清理工作区，检测异常或额外进程会自动回退 restart；restart 每次都强制重启。",
-  "docker_queue_size": 50,
-  "_docker_queue_size": "容器池满时允许等待的请求数；0=关闭排队。",
-  "docker_queue_timeout_seconds": 60,
-  "_docker_queue_timeout_seconds": "单个请求在容器队列中的最长等待时间（秒）。",
 
   "_section_observability": "────────── 阶段指标与结果保留 ──────────",
   "performance_metrics_enabled": true,

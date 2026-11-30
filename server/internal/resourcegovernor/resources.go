@@ -13,27 +13,25 @@ import (
 type ResourceName string
 
 const (
-	ResourceSlots            ResourceName = "slots"
-	ResourceDockerContainers ResourceName = "docker_containers"
-	ResourceCPUMillicores    ResourceName = "cpu_millicores"
-	ResourceMemoryBytes      ResourceName = "memory_bytes"
-	ResourcePIDs             ResourceName = "pids"
-	ResourceEphemeralBytes   ResourceName = "ephemeral_bytes"
-	ResourceInodes           ResourceName = "inodes"
-	ResourceDevice           ResourceName = "device"
+	ResourceSlots          ResourceName = "slots"
+	ResourceCPUMillicores  ResourceName = "cpu_millicores"
+	ResourceMemoryBytes    ResourceName = "memory_bytes"
+	ResourcePIDs           ResourceName = "pids"
+	ResourceEphemeralBytes ResourceName = "ephemeral_bytes"
+	ResourceInodes         ResourceName = "inodes"
+	ResourceDevice         ResourceName = "device"
 )
 
 // Resources is the resource vector admitted by Governor. All values are
 // quantities, not limits or percentages, and must be non-negative.
 type Resources struct {
-	Slots            int64
-	DockerContainers int64
-	CPUMillicores    int64
-	MemoryBytes      int64
-	PIDs             int64
-	EphemeralBytes   int64
-	Inodes           int64
-	Devices          map[string]int64
+	Slots          int64
+	CPUMillicores  int64
+	MemoryBytes    int64
+	PIDs           int64
+	EphemeralBytes int64
+	Inodes         int64
+	Devices        map[string]int64
 }
 
 // Clone returns a copy whose Devices map is independent of the receiver.
@@ -60,8 +58,10 @@ type Request struct {
 // NodeResources describes the capacity observed by a platform adapter and the
 // portion kept unavailable for the host. Usable capacity is Capacity-Reserve.
 type NodeResources struct {
-	Capacity Resources
-	Reserve  Resources
+	// SharedCPU records CPU demand without treating runtime quotas as exclusive reservations.
+	SharedCPU bool
+	Capacity  Resources
+	Reserve   Resources
 }
 
 // ConfigurationIssueCode classifies an invalid node resource configuration.
@@ -164,7 +164,6 @@ func scalarValues(resources Resources) []struct {
 		value int64
 	}{
 		{ResourceSlots, resources.Slots},
-		{ResourceDockerContainers, resources.DockerContainers},
 		{ResourceCPUMillicores, resources.CPUMillicores},
 		{ResourceMemoryBytes, resources.MemoryBytes},
 		{ResourcePIDs, resources.PIDs},
@@ -178,7 +177,7 @@ func deviceNameValid(name string) bool {
 }
 
 func resourcesZero(resources Resources) bool {
-	if resources.Slots != 0 || resources.DockerContainers != 0 || resources.CPUMillicores != 0 || resources.MemoryBytes != 0 ||
+	if resources.Slots != 0 || resources.CPUMillicores != 0 || resources.MemoryBytes != 0 ||
 		resources.PIDs != 0 || resources.EphemeralBytes != 0 || resources.Inodes != 0 {
 		return false
 	}

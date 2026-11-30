@@ -16,7 +16,7 @@ import (
 func newRuntimeDependencyResourceController(t *testing.T) *resourcecontrol.Controller {
 	t.Helper()
 	governor, err := resourcegovernor.New(resourcegovernor.NodeResources{Capacity: resourcegovernor.Resources{
-		Slots: 2, DockerContainers: 1, MemoryBytes: 512 << 20, CPUMillicores: 1000, PIDs: 64,
+		Slots: 2, MemoryBytes: 512 << 20, CPUMillicores: 1000, PIDs: 64,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestRuntimeDependencyQueryChargesResourcesAndCachesDetachedPages(t *testing
 		}
 		snapshot := controller.Snapshot()
 		used := snapshot.Used
-		if used.Slots != 1 || used.DockerContainers != 1 || used.MemoryBytes != 128<<20 || used.CPUMillicores != 500 || used.PIDs != 32 {
+		if used.Slots != 1 || used.MemoryBytes != 128<<20 || used.CPUMillicores != 500 || used.PIDs != 32 {
 			t.Fatalf("runtime probe resources not reserved: %+v", used)
 		}
 		if len(snapshot.Leases) != 1 || snapshot.Leases[0].Metadata.OwnerID != "alice" || snapshot.Leases[0].Metadata.Workload != "maintenance" {
@@ -120,7 +120,7 @@ func TestRuntimeDependencyQueryChargesResourcesAndCachesDetachedPages(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot := controller.Snapshot(); len(snapshot.Leases) != 0 || snapshot.Used.DockerContainers != 0 {
+	if snapshot := controller.Snapshot(); len(snapshot.Leases) != 0 {
 		t.Fatalf("successful probe leaked resources: %+v", snapshot)
 	}
 	page.Roots[0] = "mutated"
@@ -138,7 +138,7 @@ func TestRuntimeDependencyQueryChargesResourcesAndCachesDetachedPages(t *testing
 
 func TestRuntimeDependencyQueryPressureSkipsProbeWithoutQueueing(t *testing.T) {
 	controller := newRuntimeDependencyResourceController(t)
-	occupied, err := controller.TryAcquireAdmission(resourcecontrol.Admission{Workload: resourcecontrol.WorkloadRun, OwnerID: "bob", ScopeID: "other-project", WorkloadID: "interactive-run", Minimum: resourcegovernor.Resources{DockerContainers: 1}})
+	occupied, err := controller.TryAcquireAdmission(resourcecontrol.Admission{Workload: resourcecontrol.WorkloadRun, OwnerID: "bob", ScopeID: "other-project", WorkloadID: "interactive-run", Minimum: resourcegovernor.Resources{Slots: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestRuntimeDependencyQuerySessionCancellationWaitsForCleanup(t *testing.T) 
 		close(finishCleanup)
 		t.Fatal("session cancellation did not reach runtime probe")
 	}
-	if snapshot := controller.Snapshot(); snapshot.Used.DockerContainers != 1 || len(snapshot.Leases) != 1 {
+	if snapshot := controller.Snapshot(); len(snapshot.Leases) != 1 {
 		close(finishCleanup)
 		t.Fatalf("runtime resources released before actual container cleanup: %+v", snapshot)
 	}

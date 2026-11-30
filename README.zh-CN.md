@@ -2,7 +2,7 @@
 
 <p align="right"><a href="README.md">English</a> | <strong>简体中文</strong></p>
 
-BOBOCLOUD 是一套可自行部署的云端开发工作台：Electron 桌面端负责保存和编辑开发者电脑上的项目，Go 服务端负责 Linux 执行、Docker 运行时、项目依赖环境、任务、终端、语言智能、调试、团队协作与资源治理。当前源码中的客户端版本为 **3.1.0**，服务端版本为 **3.0.2**。
+BOBOCLOUD 是一套可自行部署的云端开发工作台：Electron 桌面端负责保存和编辑开发者电脑上的项目，Go 服务端负责 Linux 执行、Docker 运行时、项目依赖环境、任务、终端、语言智能、调试、团队协作与资源治理。当前源码中的客户端版本为 **3.1.0**，服务端版本为 **3.2.0**。
 
 **源码留在本地，工具链放到云端。** 打开普通项目文件夹，选择服务器运行时，就能在同一桌面工作台里运行、查看结果、调试和扩展。只编辑文件时不需要云账号；连接服务后再使用远程能力。
 
@@ -516,7 +516,7 @@ go build -trimpath -o bobocloud-server ./cmd/bobocloud
 | --- | --- |
 | Listener 与生命周期 | HTTP/WS 端口、header/idle 超时、header 上限、关闭宽限、TLS 证书与 key。 |
 | 认证 | 多用户会话、分类邀请链接、应用 root 密码、编程 API Key 与速率限制。 |
-| Docker | 热池、最大容器/空闲数、CPU/内存、镜像源与拉取超时、网络、hardening、reset 策略。 |
+| Docker | 热池、Docker 创建与启动最大并发数、每种镜像最大空闲容器数、CPU/内存、镜像源与拉取超时、网络、hardening、reset 策略。 |
 | 资源治理 | `auto`/`fixed`/`off`、探测或显式容量、预留、工作负载 profile、全局/owner/project/workload 队列上限、权重、超时、aging。 |
 | 工作区与输出 | 复制超时/字节、编译运行限制、保留输出字节与产物约束。 |
 | Cache-v2 | 用户字节/文件配额、预留、依赖代数、增量/结果复用开关、团队配额与清理。 |
@@ -526,7 +526,7 @@ go build -trimpath -o bobocloud-server ./cmd/bobocloud
 
 `resource_governance.mode: "auto"` 会结合 Go runtime、cgroup v1/v2 和目标文件系统探测容量，并预留宿主机余量。大于 0 的显式容量逐项覆盖探测；`fixed` 要求完整容量模型，`off` 是经过审阅的旧准入回退。
 
-统一队列覆盖 run、task、terminal、package、LSP、DAP 与 maintenance。队列同时限制全局、工作负载、owner 与 project，并结合工作负载权重、用户/项目轮转、项目 FIFO、fit-aware 选择、禁止插队、取消、超时、drain 唤醒和 aging 防饥饿。资源租约计入 slot、Docker 容器、CPU、内存、PID、临时磁盘、inode 与声明设备，并一直持有到真实进程、容器和挂载清理结束。账号活跃度不会暗中改写硬容量或配额。
+统一队列覆盖 run、task、terminal、package、LSP、DAP 与 maintenance。队列同时限制全局、工作负载、owner 与 project，并结合工作负载权重、用户/项目轮转、项目 FIFO、fit-aware 选择、禁止插队、取消、超时、drain 唤醒和 aging 防饥饿。资源租约覆盖内存、PID、临时磁盘、inode、调度槽和声明设备，一直持有到清理结束。CPU 需求单独记录，Linux 根据进程的可运行状态分配时间片，并执行容器 CPU 上限。内存准入同时检查预留账本、Linux 实时可用内存、有效 cgroup 余量和系统预留。工作负载的 memory_mb 以十进制 MB 设置预计预留量，填 0 则沿用运行时内存上限。Docker 内存后缀按 1024 换算。
 
 ### 网络端点
 

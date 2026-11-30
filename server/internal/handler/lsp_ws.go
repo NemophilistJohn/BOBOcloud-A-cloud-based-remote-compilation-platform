@@ -792,7 +792,7 @@ func (h *WSHandler) HandleLSPWebSocket(w http.ResponseWriter, r *http.Request) {
 	lspResourceLease, resourceErr := acquireHandlerRuntimeResource(
 		r.Context(), h.Resources, resourcecontrol.WorkloadLSP, user.ID,
 		projectResourceScope(workspaceActivityKey, start.Workspace.TeamID, start.Workspace.ProjectID),
-		"lsp:"+auth.GenerateToken(), runtimeID, start.LanguageID, runtimeImage, h.LSP.RequiresDocker(start.LanguageID, runtimeID),
+		"lsp:"+auth.GenerateToken(), runtimeID, start.LanguageID, runtimeImage,
 	)
 	if resourceErr != nil {
 		writeLSPError(conn, resourcePressureErrorCode, resourcePressureMessage)

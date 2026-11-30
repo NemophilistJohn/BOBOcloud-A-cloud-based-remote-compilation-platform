@@ -21,7 +21,7 @@ func (h *HTTPHandler) snapshotRealtimePersonal(ctx context.Context, user *auth.U
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-snapshot:"+auth.GenerateToken(), "", "", "", false)
+	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-snapshot:"+auth.GenerateToken(), "", "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (h *HTTPHandler) snapshotRealtimePersonal(ctx context.Context, user *auth.U
 }
 
 func (h *HTTPHandler) checkpointRealtime(ctx context.Context, user *auth.User, req *model.Request) (any, error) {
-	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-checkpoint:"+auth.GenerateToken(), "", "", "", false)
+	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-checkpoint:"+auth.GenerateToken(), "", "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (h *HTTPHandler) setRealtimeMode(ctx context.Context, user *auth.User, req 
 	if _, err := h.Collaboration.GetRealtimeState(user.ID, req.TeamID, req.ProjectID); err != nil {
 		return collab.RealtimeState{}, err
 	}
-	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-mode:"+auth.GenerateToken(), "", "", "", false)
+	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-mode:"+auth.GenerateToken(), "", "", "")
 	if err != nil {
 		return collab.RealtimeState{}, err
 	}
@@ -142,7 +142,7 @@ func (h *HTTPHandler) getRealtimeSnapshot(ctx context.Context, user *auth.User, 
 	if _, err := h.Collaboration.GetRealtimeState(user.ID, req.TeamID, req.ProjectID); err != nil {
 		return collab.RealtimeState{}, err
 	}
-	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-download:"+auth.GenerateToken(), "", "", "", false)
+	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage, user.ID, projectResourceScope("", req.TeamID, req.ProjectID), "realtime-download:"+auth.GenerateToken(), "", "", "")
 	if err != nil {
 		return collab.RealtimeState{}, err
 	}

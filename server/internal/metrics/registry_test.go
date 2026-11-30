@@ -148,26 +148,24 @@ func TestRegistryGovernanceSnapshot(t *testing.T) {
 func TestRegistryObserveResourceSnapshotUpdatesFixedVector(t *testing.T) {
 	r := New(true, 4)
 	r.ObserveResourceSnapshot(ResourceObservationSnapshot{
-		Slots:            ResourceUsage{InUse: 2, Capacity: 10},
-		DockerContainers: ResourceUsage{InUse: 1, Capacity: 6},
-		CPUMillicores:    ResourceUsage{InUse: 1500, Capacity: 4000},
-		MemoryBytes:      ResourceUsage{InUse: 3_000, Capacity: 8_000},
-		PIDs:             ResourceUsage{InUse: 20, Capacity: 100},
-		EphemeralBytes:   ResourceUsage{InUse: 4_000, Capacity: 20_000},
-		Inodes:           ResourceUsage{InUse: 30, Capacity: 1_000},
-		Devices:          ResourceUsage{InUse: 1, Capacity: 2},
+		Slots:          ResourceUsage{InUse: 2, Capacity: 10},
+		CPUMillicores:  ResourceUsage{InUse: 1500, Capacity: 4000},
+		MemoryBytes:    ResourceUsage{InUse: 3_000, Capacity: 8_000},
+		PIDs:           ResourceUsage{InUse: 20, Capacity: 100},
+		EphemeralBytes: ResourceUsage{InUse: 4_000, Capacity: 20_000},
+		Inodes:         ResourceUsage{InUse: 30, Capacity: 1_000},
+		Devices:        ResourceUsage{InUse: 1, Capacity: 2},
 	})
 
 	snapshot := r.Snapshot().Governance
 	wants := map[string]ResourceUsage{
-		"slots":             {InUse: 2, Capacity: 10},
-		"docker_containers": {InUse: 1, Capacity: 6},
-		"cpu_millicores":    {InUse: 1500, Capacity: 4000},
-		"memory_bytes":      {InUse: 3_000, Capacity: 8_000},
-		"pids":              {InUse: 20, Capacity: 100},
-		"ephemeral_bytes":   {InUse: 4_000, Capacity: 20_000},
-		"inodes":            {InUse: 30, Capacity: 1_000},
-		"devices":           {InUse: 1, Capacity: 2},
+		"slots":                 {InUse: 2, Capacity: 10},
+		"cpu_demand_millicores": {InUse: 1500, Capacity: 4000},
+		"memory_bytes":          {InUse: 3_000, Capacity: 8_000},
+		"pids":                  {InUse: 20, Capacity: 100},
+		"ephemeral_bytes":       {InUse: 4_000, Capacity: 20_000},
+		"inodes":                {InUse: 30, Capacity: 1_000},
+		"devices":               {InUse: 1, Capacity: 2},
 	}
 	if len(snapshot.Resources) != len(wants) {
 		t.Fatalf("resource series = %d, want %d: %+v", len(snapshot.Resources), len(wants), snapshot.Resources)

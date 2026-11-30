@@ -340,7 +340,7 @@ func TestShutdownWaitsForBlockedPreWarmCreateBeforeFinalSnapshot(t *testing.T) {
 		hotPool:               make(map[hotPoolKey]chan string),
 		imageLocal:            map[string]bool{image: true},
 		poolSize:              1,
-		maxTotal:              4,
+		maxIdle:               4,
 		userBackgroundCreates: make(map[string]int),
 		deletedUsers:          make(map[string]bool),
 		containerUser:         make(map[string]string),

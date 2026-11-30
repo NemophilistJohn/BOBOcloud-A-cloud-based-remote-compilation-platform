@@ -55,8 +55,9 @@ type Snapshot struct {
 // mutate its input maps without changing the governor.
 func New(node NodeResources) (*Governor, error) {
 	node = NodeResources{
-		Capacity: node.Capacity.Clone(),
-		Reserve:  node.Reserve.Clone(),
+		SharedCPU: node.SharedCPU,
+		Capacity:  node.Capacity.Clone(),
+		Reserve:   node.Reserve.Clone(),
 	}
 	if issues := validateNode(node); len(issues) != 0 {
 		return nil, &ConfigurationError{Issues: issues}
@@ -187,6 +188,9 @@ func (governor *Governor) Snapshot() Snapshot {
 		Available: subtractResources(governor.usable, governor.used),
 		Leases:    make([]LeaseSnapshot, 0, len(governor.leases)),
 	}
+	if governor.node.SharedCPU {
+		snapshot.Available.CPUMillicores = max(0, snapshot.Available.CPUMillicores)
+	}
 	for id, record := range governor.leases {
 		snapshot.Leases = append(snapshot.Leases, LeaseSnapshot{
 			ID:        id,
@@ -211,6 +215,9 @@ func (governor *Governor) Available() Resources {
 	}
 	governor.mu.RLock()
 	available := subtractResources(governor.usable, governor.used)
+	if governor.node.SharedCPU {
+		available.CPUMillicores = max(0, available.CPUMillicores)
+	}
 	governor.mu.RUnlock()
 	return available
 }
@@ -320,6 +327,9 @@ func (governor *Governor) insufficientReasonsLocked(request Resources) []Rejecti
 	usedValues := scalarValues(governor.used)
 	usableValues := scalarValues(governor.usable)
 	for index, requested := range requestedValues {
+		if requested.name == ResourceCPUMillicores && governor.node.SharedCPU {
+			continue
+		}
 		available := usableValues[index].value - usedValues[index].value
 		if requested.value > available {
 			reasons = append(reasons, RejectionReason{
@@ -358,14 +368,13 @@ func (governor *Governor) insufficientReasonsLocked(request Resources) []Rejecti
 
 func subtractResources(left, right Resources) Resources {
 	result := Resources{
-		Slots:            left.Slots - right.Slots,
-		DockerContainers: left.DockerContainers - right.DockerContainers,
-		CPUMillicores:    left.CPUMillicores - right.CPUMillicores,
-		MemoryBytes:      left.MemoryBytes - right.MemoryBytes,
-		PIDs:             left.PIDs - right.PIDs,
-		EphemeralBytes:   left.EphemeralBytes - right.EphemeralBytes,
-		Inodes:           left.Inodes - right.Inodes,
-		Devices:          make(map[string]int64, len(left.Devices)),
+		Slots:          left.Slots - right.Slots,
+		CPUMillicores:  left.CPUMillicores - right.CPUMillicores,
+		MemoryBytes:    left.MemoryBytes - right.MemoryBytes,
+		PIDs:           left.PIDs - right.PIDs,
+		EphemeralBytes: left.EphemeralBytes - right.EphemeralBytes,
+		Inodes:         left.Inodes - right.Inodes,
+		Devices:        make(map[string]int64, len(left.Devices)),
 	}
 	for name, amount := range left.Devices {
 		result.Devices[name] = amount - right.Devices[name]
@@ -378,7 +387,6 @@ func subtractResources(left, right Resources) Resources {
 
 func addResources(target *Resources, added Resources) {
 	target.Slots += added.Slots
-	target.DockerContainers += added.DockerContainers
 	target.CPUMillicores += added.CPUMillicores
 	target.MemoryBytes += added.MemoryBytes
 	target.PIDs += added.PIDs
@@ -391,7 +399,6 @@ func addResources(target *Resources, added Resources) {
 
 func subtractResourcesInPlace(target *Resources, subtracted Resources) {
 	target.Slots -= subtracted.Slots
-	target.DockerContainers -= subtracted.DockerContainers
 	target.CPUMillicores -= subtracted.CPUMillicores
 	target.MemoryBytes -= subtracted.MemoryBytes
 	target.PIDs -= subtracted.PIDs
@@ -401,3 +408,6 @@ func subtractResourcesInPlace(target *Resources, subtracted Resources) {
 		target.Devices[name] -= amount
 	}
 }
+
+// SharedCPU reports whether CPU demand is informational rather than exclusive.
+func (governor *Governor) SharedCPU() bool { return governor != nil && governor.node.SharedCPU }

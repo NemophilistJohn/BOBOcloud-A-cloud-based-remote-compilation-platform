@@ -95,7 +95,6 @@ type ResourceKind uint8
 
 const (
 	ResourceSlots ResourceKind = iota
-	ResourceDockerContainers
 	ResourceCPUMillicores
 	ResourceMemoryBytes
 	ResourcePIDs
@@ -109,7 +108,7 @@ const (
 )
 
 var resourceKindNames = [...]string{
-	"slots", "docker_containers", "cpu_millicores", "memory_bytes", "pids", "ephemeral_bytes", "inodes",
+	"slots", "cpu_demand_millicores", "memory_bytes", "pids", "ephemeral_bytes", "inodes",
 	"devices", "lsp_sessions", "dap_sessions", "other",
 }
 
@@ -224,14 +223,13 @@ type ResourceUsage struct {
 // node admission without importing the governor package. Devices is an
 // aggregate unit count; device names must never become metric labels.
 type ResourceObservationSnapshot struct {
-	Slots            ResourceUsage
-	DockerContainers ResourceUsage
-	CPUMillicores    ResourceUsage
-	MemoryBytes      ResourceUsage
-	PIDs             ResourceUsage
-	EphemeralBytes   ResourceUsage
-	Inodes           ResourceUsage
-	Devices          ResourceUsage
+	Slots          ResourceUsage
+	CPUMillicores  ResourceUsage
+	MemoryBytes    ResourceUsage
+	PIDs           ResourceUsage
+	EphemeralBytes ResourceUsage
+	Inodes         ResourceUsage
+	Devices        ResourceUsage
 }
 
 func emptyGovernanceSnapshot() GovernanceSnapshot {
@@ -293,7 +291,6 @@ func (r *Registry) ObserveResourceSnapshot(snapshot ResourceObservationSnapshot)
 		usage ResourceUsage
 	}{
 		{ResourceSlots, snapshot.Slots},
-		{ResourceDockerContainers, snapshot.DockerContainers},
 		{ResourceCPUMillicores, snapshot.CPUMillicores},
 		{ResourceMemoryBytes, snapshot.MemoryBytes},
 		{ResourcePIDs, snapshot.PIDs},

@@ -287,17 +287,9 @@ func (h *WSHandler) HandleNotebookWebSocket(w http.ResponseWriter, r *http.Reque
 	case <-firstTimer.C:
 		return
 	}
-	// Leave a container slot available to ordinary workloads on multi-slot
-	// hosts. The existing fair queue still handles actual node admission.
-	if h.notebookContainers.Add(1) > int32(max(1, h.Config.DockerMaxContainers-1)) {
-		h.notebookContainers.Add(-1)
-		fail(resourcePressureErrorCode)
-		return
-	}
-	cleanup.Add(func() { h.notebookContainers.Add(-1) })
 	lease, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadNotebook,
 		user.ID, projectResourceScope(key, team, project), "notebook:"+auth.GenerateToken(),
-		runtime.RuntimeID, "python", runtime.DockerImage, true)
+		runtime.RuntimeID, "python", runtime.DockerImage)
 	if err != nil {
 		fail(resourcePressureErrorCode)
 		return

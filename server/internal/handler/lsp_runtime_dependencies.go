@@ -51,7 +51,11 @@ func (h *WSHandler) runtimeDependenciesForSession(ctx context.Context, ownerID, 
 		ownerID: ownerID, scopeID: scopeID, imageID: metadata.ImageID,
 		language: language, runtimeID: runtimeID, dependencyRevision: dependencyRevision,
 	}
-	return revision, newGovernedRuntimeDependencyQuery(ctx, h.Resources, queryContext, lsp.RuntimeDependencyAPIQuery)
+	run := h.RuntimeDependencyQuery
+	if run == nil {
+		run = lsp.RuntimeDependencyAPIQuery
+	}
+	return revision, newGovernedRuntimeDependencyQuery(ctx, h.Resources, queryContext, run)
 }
 
 func newGovernedRuntimeDependencyQuery(sessionContext context.Context, resources *resourcecontrol.Controller, bound runtimeDependencyQueryContext, run runtimeDependencyQueryRunner) func(context.Context, lsp.DependencyAPIQuery) (lsp.DependencyAPIIndexPage, error) {
@@ -101,7 +105,7 @@ func newGovernedRuntimeDependencyQuery(sessionContext context.Context, resources
 				Workload: resourcecontrol.WorkloadMaintenance,
 				OwnerID:  bound.ownerID, ScopeID: bound.scopeID, WorkloadID: "lsp-runtime-index:" + auth.GenerateToken(),
 				Minimum: resourcegovernor.Resources{
-					DockerContainers: 1, MemoryBytes: 128 << 20, CPUMillicores: 500, PIDs: 32,
+					MemoryBytes: 128 << 20, CPUMillicores: 500, PIDs: 32,
 				},
 			})
 			if err != nil {

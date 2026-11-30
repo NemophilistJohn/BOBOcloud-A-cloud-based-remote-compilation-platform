@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// ParseBytes accepts the decimal and binary suffixes supported by BOBOCLOUD's
+// ParseBytes accepts the byte-size suffixes used by Docker and BOBOCLOUD's
 // memory-limit configuration. The result is rounded up so admission never
 // accounts for less memory than Docker receives.
 func ParseBytes(raw string) (int64, error) {
@@ -27,9 +27,9 @@ func ParseBytes(raw string) (int64, error) {
 		return 0, fmt.Errorf("must begin with a positive number")
 	}
 	multipliers := map[string]float64{
-		"": 1, "b": 1, "k": 1_000, "kb": 1_000, "ki": 1 << 10, "kib": 1 << 10,
-		"m": 1_000_000, "mb": 1_000_000, "mi": 1 << 20, "mib": 1 << 20,
-		"g": 1_000_000_000, "gb": 1_000_000_000, "gi": 1 << 30, "gib": 1 << 30,
+		"": 1, "b": 1, "k": 1 << 10, "kb": 1 << 10, "ki": 1 << 10, "kib": 1 << 10,
+		"m": 1 << 20, "mb": 1 << 20, "mi": 1 << 20, "mib": 1 << 20,
+		"g": 1 << 30, "gb": 1 << 30, "gi": 1 << 30, "gib": 1 << 30,
 	}
 	multiplier, exists := multipliers[value[index:]]
 	if !exists {

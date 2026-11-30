@@ -4,9 +4,9 @@ import "testing"
 
 func TestParseBytes(t *testing.T) {
 	tests := map[string]int64{
-		"512m":   512_000_000,
+		"512m":   512 << 20,
 		"512MiB": 512 << 20,
-		"1.5g":   1_500_000_000,
+		"1.5g":   3 << 29,
 		"1024":   1024,
 	}
 	for input, want := range tests {

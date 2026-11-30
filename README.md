@@ -2,7 +2,7 @@
 
 <p align="right"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
-BOBOCLOUD is a self-hosted cloud development workbench: an Electron desktop editor keeps the project on the developer's computer, while a Go service provides Linux execution, Docker runtimes, dependency environments, tasks, terminals, language intelligence, debugging, collaboration, and resource governance. The current source identifies the client as **3.1.0** and the server as **3.0.2**.
+BOBOCLOUD is a self-hosted cloud development workbench: an Electron desktop editor keeps the project on the developer's computer, while a Go service provides Linux execution, Docker runtimes, dependency environments, tasks, terminals, language intelligence, debugging, collaboration, and resource governance. The current source identifies the client as **3.1.0** and the server as **3.2.0**.
 
 **Keep your source locally. Bring the toolchain to the cloud.** Open a normal project folder, choose a server runtime, and run, inspect, debug, or extend it from one desktop workbench. You can use the local editor without a cloud account; a connected service supplies the remote capabilities.
 
@@ -520,7 +520,7 @@ Review configuration by behavior instead of copying one host's numbers:
 | --- | --- |
 | Listeners and lifecycle | HTTP/WS ports, header/idle timeouts, maximum headers, shutdown grace, TLS certificate/key. |
 | Authentication | single/multi mode, auth enablement, root password, admin API key, session and rate limits. |
-| Docker | hot pool size, maximum containers/idle containers, CPU/memory, pull mirrors/timeouts, network default, hardening, reset policy. |
+| Docker | hot pool size, maximum concurrent Docker starts and idle containers per image, CPU/memory, pull mirrors/timeouts, network default, hardening, reset policy. |
 | Resource governance | `auto`/`fixed`/`off`, detected or explicit capacities, reserves, workload profiles, global/owner/project/workload queue bounds, weights, timeouts, and aging. |
 | Workspace/output | copy timeouts/byte limits, compile/run limits, retained output bytes, artifact constraints. |
 | Cache-v2 | user byte/file quota, reservations, maximum dependency generations, incremental/build-result switches, team quota and cleanup. |
@@ -530,7 +530,7 @@ Review configuration by behavior instead of copying one host's numbers:
 
 `resource_governance.mode: "auto"` detects Go runtime/cgroup v1 or v2 and target-filesystem capacity, then reserves host headroom. Positive explicit capacity fields override individual detected dimensions. `fixed` requires an explicit capacity model; `off` is the reviewed legacy fallback.
 
-The central queue covers run, task, terminal, package, LSP, DAP, and maintenance work. It is bounded globally and by workload, owner, and project; it combines workload weights with owner/project round-robin, project FIFO, fit-aware selection, no barging, cancellation, timeout, drain wakeup, and aging against starvation. Resource leases cover slots, Docker containers, CPU, memory, PIDs, ephemeral bytes, inodes, and declared devices, and remain held until the real process/container/mount cleanup finishes. Account activity does not silently rewrite hard capacity or quota.
+The central queue covers run, task, terminal, package, LSP, DAP, and maintenance work. It is bounded globally and by workload, owner, and project; it combines workload weights with owner/project round-robin, project FIFO, fit-aware selection, no barging, cancellation, timeout, drain wakeup, and aging against starvation. Leases reserve memory, PIDs, storage, inodes, slots, and declared devices through cleanup. CPU demand is reported separately. Linux schedules runnable processes within their configured runtime CPU ceilings. Memory admission checks the atomic reservation ledger and live Linux memory headroom, including effective cgroup limits and a host reserve. An explicit workload memory_mb sets its expected reservation in decimal MB. A zero value uses the runtime limit. Docker memory suffixes use powers of 1024.
 
 ### Network endpoints
 

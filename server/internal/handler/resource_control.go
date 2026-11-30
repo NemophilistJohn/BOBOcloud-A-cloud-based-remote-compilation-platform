@@ -18,7 +18,7 @@ const (
 	resourcePressureMessage   = "Server resource capacity is currently exhausted; retry shortly"
 )
 
-func acquireHandlerRuntimeResource(ctx context.Context, controller *resourcecontrol.Controller, workload resourcecontrol.Workload, ownerID, scopeID, workloadID, runtimeID, language, image string, dockerContainer bool) (*resourcecontrol.Lease, error) {
+func acquireHandlerRuntimeResource(ctx context.Context, controller *resourcecontrol.Controller, workload resourcecontrol.Workload, ownerID, scopeID, workloadID, runtimeID, language, image string) (*resourcecontrol.Lease, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -29,9 +29,6 @@ func acquireHandlerRuntimeResource(ctx context.Context, controller *resourcecont
 		return nil, nil
 	}
 	minimum := resourcegovernor.Resources{MemoryBytes: runtimepolicy.MinimumMemoryBytes(runtimeID, language, image)}
-	if dockerContainer {
-		minimum.DockerContainers = 1
-	}
 	return controller.Acquire(ctx, resourcecontrol.Admission{
 		Workload: workload, OwnerID: ownerID, ScopeID: scopeID, WorkloadID: workloadID,
 		Minimum: minimum,

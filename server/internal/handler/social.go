@@ -201,7 +201,7 @@ func (h *HTTPHandler) sendInbox(r *http.Request, sender *auth.User, req *model.R
 		// Reuse the centrally governed filesystem/package workload class;
 		// snapshot capture does not acquire a Docker container.
 		resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage,
-			sender.ID, projectResourceScope(key, "", ""), "share:"+entry.ID, "", "", "", false)
+			sender.ID, projectResourceScope(key, "", ""), "share:"+entry.ID, "", "", "")
 		if err != nil {
 			return social.Message{}, err
 		}
@@ -311,7 +311,7 @@ func (h *HTTPHandler) importInboxProject(ctx context.Context, user *auth.User, e
 	defer cancel()
 	key := "received-" + entry.ID
 	resources, err := acquireHandlerRuntimeResource(ctx, h.Resources, resourcecontrol.WorkloadPackage,
-		user.ID, projectResourceScope(key, "", ""), "receive:"+entry.ID, "", "", "", false)
+		user.ID, projectResourceScope(key, "", ""), "receive:"+entry.ID, "", "", "")
 	if err != nil {
 		return "", err
 	}
@@ -418,7 +418,7 @@ func (h *HTTPHandler) downloadInboxProject(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resources, err := acquireHandlerRuntimeResource(r.Context(), h.Resources, resourcecontrol.WorkloadPackage,
-		user.ID, projectResourceScope("received-"+id, "", ""), "download:"+auth.GenerateToken(), "", "", "", false)
+		user.ID, projectResourceScope("received-"+id, "", ""), "download:"+auth.GenerateToken(), "", "", "")
 	if err != nil {
 		writeResourcePressure(w)
 		return

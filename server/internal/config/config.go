@@ -98,7 +98,7 @@ type Config struct {
 
 	// Docker 池配置
 	DockerHotPoolSize            int      `json:"docker_hot_pool_size"`
-	DockerMaxContainers          int      `json:"docker_max_containers"`
+	DockerMaxConcurrentStarts    int      `json:"docker_max_concurrent_starts"`
 	DockerMaxIdle                int      `json:"docker_max_idle"`
 	DockerMemoryLimit            string   `json:"docker_memory_limit"`
 	DockerCPULimit               string   `json:"docker_cpu_limit"`
@@ -110,8 +110,6 @@ type Config struct {
 	DockerHardening              bool     `json:"docker_hardening"`                // 容器安全加固（cap-drop/no-new-privileges/pids-limit/init）
 	DockerReadOnlyRootfs         bool     `json:"docker_readonly_rootfs"`          // 只读根文件系统（实验性，可能影响部分运行时）
 	DockerContainerResetStrategy string   `json:"docker_container_reset_strategy"` // verified=确认无残留进程后仅清理工作区；restart=每次强制重启
-	DockerQueueSize              int      `json:"docker_queue_size"`
-	DockerQueueTimeoutSeconds    int      `json:"docker_queue_timeout_seconds"`
 
 	// 编译观测与有界结果保留。实时 WebSocket 输出不受结果保留上限影响。
 	PerformanceMetricsEnabled  bool                     `json:"performance_metrics_enabled"`
@@ -267,7 +265,7 @@ func Default() *Config {
 		UserDeletionCleanupRetrySeconds: 15,
 		DataDir:                         "./data",
 		DockerHotPoolSize:               2,
-		DockerMaxContainers:             20,
+		DockerMaxConcurrentStarts:       4,
 		DockerMaxIdle:                   5,
 		DockerMemoryLimit:               "512m",
 		DockerCPULimit:                  "1.0",
@@ -281,8 +279,6 @@ func Default() *Config {
 		DockerHardening:                   true,
 		DockerReadOnlyRootfs:              false,
 		DockerContainerResetStrategy:      "verified",
-		DockerQueueSize:                   50,
-		DockerQueueTimeoutSeconds:         60,
 		PerformanceMetricsEnabled:         true,
 		PerformanceMetricsWindow:          512,
 		RunOutputRetainedBytes:            256 << 10,
@@ -435,6 +431,15 @@ func Load(path string) (*Config, error) {
 			if _, retired := fields["personal_dependency_scope"]; retired {
 				return nil, fmt.Errorf("personal_dependency_scope was removed with cache-v2; remove the retired field")
 			}
+			// Ignore retired total-container and pool-waiting policy; resource admission now owns
+			// capacity and this setting must not constrain concurrent Docker starts.
+			delete(fields, "docker_max_containers")
+			delete(fields, "docker_queue_size")
+			delete(fields, "docker_queue_timeout_seconds")
+			data, err = json.Marshal(fields)
+			if err != nil {
+				return nil, fmt.Errorf("failed to normalize config file %s: %w", path, err)
+			}
 			strictData, err := stripDocumentationFields(data)
 			if err != nil {
 				return nil, fmt.Errorf("failed to normalize config file %s: %w", path, err)
@@ -480,12 +485,10 @@ func Load(path string) (*Config, error) {
 	if cfg.TeamCacheCleanupIntervalMin <= 0 {
 		cfg.TeamCacheCleanupIntervalMin = 10
 	}
-	if cfg.DockerQueueSize < 0 {
-		cfg.DockerQueueSize = 0
+	if cfg.DockerMaxConcurrentStarts <= 0 {
+		return nil, fmt.Errorf("docker_max_concurrent_starts must be greater than zero")
 	}
-	if cfg.DockerQueueTimeoutSeconds <= 0 {
-		cfg.DockerQueueTimeoutSeconds = 60
-	}
+
 	if cfg.DockerPoolReplenishInterval <= 0 {
 		return nil, fmt.Errorf("docker_pool_replenish_interval_seconds must be greater than zero")
 	}
@@ -1078,21 +1081,12 @@ func applyEnvOverrides(cfg *Config) {
 	if v := os.Getenv("BOBOCLOUD_ADMIN_API_KEY"); v != "" {
 		cfg.AdminAPIKey = v
 	}
-	if v := os.Getenv("BOBOCLOUD_MAX_CONTAINERS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			cfg.DockerMaxContainers = n
-		}
+	if v := os.Getenv("BOBOCLOUD_DOCKER_MAX_CONCURRENT_STARTS"); v != "" {
+		// Invalid values become zero so Load rejects the configuration rather
+		// than silently dropping an operator-specified startup limit.
+		cfg.DockerMaxConcurrentStarts, _ = strconv.Atoi(v)
 	}
-	if v := os.Getenv("BOBOCLOUD_DOCKER_QUEUE_SIZE"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			cfg.DockerQueueSize = n
-		}
-	}
-	if v := os.Getenv("BOBOCLOUD_DOCKER_QUEUE_TIMEOUT_SECONDS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			cfg.DockerQueueTimeoutSeconds = n
-		}
-	}
+
 	if v := os.Getenv("BOBOCLOUD_RUN_OUTPUT_RETAINED_BYTES"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			cfg.RunOutputRetainedBytes = n

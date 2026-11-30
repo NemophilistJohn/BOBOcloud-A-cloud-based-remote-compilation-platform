@@ -23,6 +23,7 @@ import (
 	"bobocloud-server/internal/config"
 	"bobocloud-server/internal/dap"
 	"bobocloud-server/internal/docker"
+	"bobocloud-server/internal/dockerstart"
 	"bobocloud-server/internal/files"
 	"bobocloud-server/internal/handler"
 	"bobocloud-server/internal/hostresource"
@@ -51,7 +52,7 @@ import (
 )
 
 // ServerVersion 服务端版本号（serverInfo/whoami 返回，客户端用于兼容性判断）
-const ServerVersion = "3.0.2"
+const ServerVersion = "3.2.0"
 
 type dependencyRecoverySteps struct {
 	cleanupManagedContainers func(context.Context) error
@@ -425,7 +426,6 @@ func main() {
 		slog.Info("Resource governance initialized",
 			"mode", resourceBuildInfo.Mode,
 			"slots", node.Capacity.Slots,
-			"docker_containers", node.Capacity.DockerContainers,
 			"cpu_millicores", node.Capacity.CPUMillicores,
 			"memory_bytes", node.Capacity.MemoryBytes,
 			"pids", node.Capacity.PIDs,
@@ -454,28 +454,18 @@ func main() {
 		slog.Info("Resource governance disabled", "mode", resourceBuildInfo.Mode)
 	}
 	runner.SetOutputRetentionLimit(cfg.RunOutputRetainedBytes)
-	dockerQueueSize := cfg.DockerQueueSize
-	dockerQueueOwner := "docker_pool"
-	if resourceController != nil && resourceController.QueueEnabled() {
-		// Docker capacity is represented by the docker_containers resource.
-		// Keeping the legacy FIFO enabled would queue a request twice while it
-		// already owns a global resource lease.
-		dockerQueueSize = 0
-		dockerQueueOwner = "resource_governance"
-	}
+	startLimiter := dockerstart.NewLimiter(cfg.DockerMaxConcurrentStarts)
 	dockerPool := docker.NewPool(
 		cfg.DockerHotPoolSize,
-		cfg.DockerMaxContainers,
 		cfg.DockerMaxIdle,
 		cfg.DockerMemoryLimit,
 		cfg.DockerCPULimit,
 		cfg.PoolReplenishDuration(),
 		sec,
-		dockerQueueSize,
-		cfg.DockerQueueTimeoutSeconds,
 		cfg.DockerRegistryMirrors,
 		time.Duration(cfg.DockerPullTimeout)*time.Second,
 		filepath.Join(cfg.DataDir, "users"),
+		startLimiter,
 	)
 	dockerPool.SetHardening(cfg.DockerHardening, cfg.DockerReadOnlyRootfs)
 	dockerPool.SetResetStrategy(cfg.DockerContainerResetStrategy)
@@ -521,11 +511,8 @@ func main() {
 
 	slog.Info("Docker pool initialized",
 		"hot_pool_size", cfg.DockerHotPoolSize,
-		"max_total", cfg.DockerMaxContainers,
+		"max_concurrent_starts", cfg.DockerMaxConcurrentStarts,
 		"max_idle", cfg.DockerMaxIdle,
-		"queue_size", dockerQueueSize,
-		"queue_owner", dockerQueueOwner,
-		"queue_timeout_s", cfg.DockerQueueTimeoutSeconds,
 		"hardening", cfg.DockerHardening,
 		"readonly_rootfs", cfg.DockerReadOnlyRootfs,
 		"reset_strategy", cfg.DockerContainerResetStrategy,
@@ -612,7 +599,7 @@ func main() {
 			return
 		}
 		analysisCache := lsp.NewCacheManager(filepath.Join(cfg.DataDir, "lsp-cache"), cfg.LSPCacheQuotaMB, cfg.LSPCacheRetentionDays)
-		lspManager = lsp.NewManager(catalog, analysisCache, nil, lsp.ManagerOptions{
+		lspManager = lsp.NewManager(catalog, analysisCache, lsp.ExecStarter{StartLimiter: startLimiter}, lsp.ManagerOptions{
 			MaxSessions: cfg.LSPMaxSessions, MaxPerUser: cfg.LSPMaxSessionsPerUser,
 			IdleTTL:         time.Duration(cfg.LSPIdleTTLSeconds) * time.Second,
 			MaxMessageBytes: cfg.LSPMaxMessageBytes,
@@ -639,7 +626,7 @@ func main() {
 			shutdownStartupAndExit(catalogErr)
 			return
 		}
-		dapManager = dap.NewManager(catalog, nil, dap.ManagerOptions{
+		dapManager = dap.NewManager(catalog, dap.ExecStarter{StartLimiter: startLimiter}, dap.ManagerOptions{
 			MaxSessions: cfg.DAPMaxSessions, MaxPerUser: cfg.DAPMaxSessionsPerUser,
 			IdleTTL:         time.Duration(cfg.DAPIdleTTLSeconds) * time.Second,
 			MaxSession:      time.Duration(cfg.DAPMaxSessionSeconds) * time.Second,
@@ -910,28 +897,29 @@ func main() {
 	}
 
 	wsHandler := &handler.WSHandler{
-		Config:          cfg,
-		Sessions:        sessionStore,
-		Channels:        channelMgr,
-		DockerPool:      dockerPool,
-		Plugins:         pluginReg,
-		Security:        sec,
-		AuthEnabled:     multiUser,
-		RunHistory:      runHistory,
-		Authenticator:   authenticator,
-		UserStore:       userStore,
-		AuthSessions:    authSessions,
-		Collaboration:   collaborationManager,
-		BuildCache:      teamCache,
-		LSP:             lspManager,
-		DependencyViews: dependencyViews,
-		Lifecycle:       resourceLifecycle,
-		PersonalCache:   personalCache,
-		RuntimeMetadata: runtimeMetadata,
-		Metrics:         performanceMetrics,
-		Resources:       resourceController,
-		Accepting:       serverRuntime.IsAccepting,
-		AcquireWork:     serverRuntime.Acquire,
+		Config:                 cfg,
+		Sessions:               sessionStore,
+		Channels:               channelMgr,
+		DockerPool:             dockerPool,
+		RuntimeDependencyQuery: lsp.NewRuntimeDependencyAPIQuery(startLimiter),
+		Plugins:                pluginReg,
+		Security:               sec,
+		AuthEnabled:            multiUser,
+		RunHistory:             runHistory,
+		Authenticator:          authenticator,
+		UserStore:              userStore,
+		AuthSessions:           authSessions,
+		Collaboration:          collaborationManager,
+		BuildCache:             teamCache,
+		LSP:                    lspManager,
+		DependencyViews:        dependencyViews,
+		Lifecycle:              resourceLifecycle,
+		PersonalCache:          personalCache,
+		RuntimeMetadata:        runtimeMetadata,
+		Metrics:                performanceMetrics,
+		Resources:              resourceController,
+		Accepting:              serverRuntime.IsAccepting,
+		AcquireWork:            serverRuntime.Acquire,
 	}
 	dapHandler := &handler.DAPHandler{
 		Config: cfg, Manager: dapManager, AuthEnabled: multiUser,

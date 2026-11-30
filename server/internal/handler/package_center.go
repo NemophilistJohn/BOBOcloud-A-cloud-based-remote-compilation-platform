@@ -485,7 +485,7 @@ func (h *HTTPHandler) planProjectPackageChanges(w http.ResponseWriter, r *http.R
 		userID := auth.UserIDFromContext(r.Context())
 		lockResourceLease, resourceErr := acquireHandlerRuntimeResource(
 			r.Context(), h.Resources, resourcecontrol.WorkloadPackage, userID, environmentResourceScope(environment), "package-lock:"+environment.Workspace.ID,
-			environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image, true,
+			environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image,
 		)
 		if resourceErr != nil {
 			writeResourcePressure(w)
@@ -930,7 +930,7 @@ func (h *HTTPHandler) applyProjectPackageChanges(w http.ResponseWriter, r *http.
 	}
 	packageResourceLease, resourceErr := acquireHandlerRuntimeResource(
 		r.Context(), h.Resources, resourcecontrol.WorkloadPackage, userID, environmentResourceScope(environment), planID,
-		environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image, true,
+		environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image,
 	)
 	if resourceErr != nil {
 		writeResourcePressure(w)

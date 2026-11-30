@@ -153,7 +153,6 @@ export function normalizeDescriptor(value: unknown): ServerCapabilitySnapshot {
       dap: { enabled: dap.enabled === true }
     },
     limits: {
-      runMaxConcurrent: boundedInteger(limits.runMaxConcurrent),
       terminalMaxSessionSeconds: boundedInteger(limits.terminalMaxSessionSeconds),
       lsp: normalizedLimitGroup(limits.lsp),
       dap: normalizedLimitGroup(limits.dap)

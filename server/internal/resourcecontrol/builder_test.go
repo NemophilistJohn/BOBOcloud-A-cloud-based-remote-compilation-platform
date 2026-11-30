@@ -49,7 +49,7 @@ func TestBuildFallsBackWhenHostDimensionIsUnavailable(t *testing.T) {
 func TestBuildAutoReserveKeepsOneLargestEnabledProfileAdmissible(t *testing.T) {
 	cfg := config.Default()
 	detected := hostresource.Capacity{
-		CPUMillicores: 1_000, MemoryBytes: 512_000_000,
+		CPUMillicores: 1_000, MemoryBytes: 512 << 20,
 		PIDs: 256, EphemeralBytes: 256_000_000, Inodes: 16_384,
 	}
 	controller, info, err := Build(cfg, detected, nil)
@@ -95,11 +95,11 @@ func TestBuildProfilesKeepDefaultDockerLimitsAndPIDHardLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Profiles[WorkloadRun].MemoryBytes != 512_000_000 {
-		t.Fatalf("run memory = %d, want default Docker limit", info.Profiles[WorkloadRun].MemoryBytes)
+	if info.Profiles[WorkloadRun].MemoryBytes != 128_000_000 {
+		t.Fatalf("run memory = %d, want explicit expected reservation", info.Profiles[WorkloadRun].MemoryBytes)
 	}
-	if info.Profiles[WorkloadRun].CPUMillicores != 1_000 {
-		t.Fatalf("run CPU = %d, want Docker hard limit", info.Profiles[WorkloadRun].CPUMillicores)
+	if info.Profiles[WorkloadRun].CPUMillicores != 100 {
+		t.Fatalf("run CPU = %d, want explicit CPU demand", info.Profiles[WorkloadRun].CPUMillicores)
 	}
 	if info.Profiles[WorkloadRun].PIDs != containerProcessHardLimit || info.Profiles[WorkloadLSP].PIDs != containerProcessHardLimit || info.Profiles[WorkloadDAP].PIDs != containerProcessHardLimit {
 		t.Fatalf("container PID profiles do not match hard limits: %+v", info.Profiles)

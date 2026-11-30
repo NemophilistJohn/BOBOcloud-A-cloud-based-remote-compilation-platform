@@ -72,7 +72,7 @@ function descriptor(overrides) {
       lsp: { enabled: true, languages: ['go', 'python', 'go'] }, dap: { enabled: true }
     },
     limits: {
-      runMaxConcurrent: 2, terminalMaxSessionSeconds: 3600,
+      terminalMaxSessionSeconds: 3600,
       lsp: { maxSessions: 8, maxPerUser: 2 }, dap: { maxSessions: 1, maxPerUser: 1 }
     },
     catalogRevisions: { lsp: 1, dap: '1.0' },
@@ -102,13 +102,12 @@ test('a schema-v1 descriptor is normalized without exposing raw server data', ()
       http: { scheme: 'https', paths: ['/', 'https://not-a-path', '/'] },
       websocket: { scheme: 'wss', paths: ['/ws'] }
     },
-    limits: { runMaxConcurrent: -1, lsp: { maxSessions: 2.5, maxPerUser: 1 } }
+    limits: { lsp: { maxSessions: 2.5, maxPerUser: 1 } }
   })));
 
   assert.equal(snapshot.state, 'compatible');
   assert.deepEqual(Array.from(snapshot.transport.http.paths), ['/']);
   assert.deepEqual(Array.from(snapshot.capabilities.lsp.languages), ['go']);
-  assert.equal(snapshot.limits.runMaxConcurrent, 0);
   assert.equal(snapshot.limits.lsp.maxSessions, 0);
   assert.equal(snapshot.limits.lsp.maxPerUser, 1);
   assert.equal(snapshot.catalogFingerprints.lsp, 'lsp-fingerprint');

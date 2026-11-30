@@ -1198,7 +1198,7 @@ func (h *HTTPHandler) handleTerminal(w http.ResponseWriter, r *http.Request, req
 	userID := auth.UserIDFromContext(r.Context())
 	terminalResourceLease, resourceErr := acquireHandlerRuntimeResource(
 		r.Context(), h.Resources, resourcecontrol.WorkloadTerminal, userID, resourceScope("terminal-http", userID), "terminal-http:"+auth.GenerateToken(),
-		rt.RuntimeID, rt.Language, rt.DockerImage, true,
+		rt.RuntimeID, rt.Language, rt.DockerImage,
 	)
 	if resourceErr != nil {
 		writeResourcePressure(w)

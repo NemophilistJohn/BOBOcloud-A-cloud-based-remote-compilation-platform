@@ -32,7 +32,7 @@ func newTestResourceController(t *testing.T, slots int64) *resourcecontrol.Contr
 func newTestResourceControllerWithMetrics(t *testing.T, slots int64, registry *metrics.Registry) *resourcecontrol.Controller {
 	t.Helper()
 	governor, err := resourcegovernor.New(resourcegovernor.NodeResources{
-		Capacity: resourcegovernor.Resources{Slots: slots, DockerContainers: slots},
+		Capacity: resourcegovernor.Resources{Slots: slots},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func newTestResourceControllerWithMetrics(t *testing.T, slots int64, registry *m
 		resourcecontrol.WorkloadLSP:         unit,
 		resourcecontrol.WorkloadDAP:         unit,
 		resourcecontrol.WorkloadMaintenance: unit,
-		resourcecontrol.WorkloadNotebook: unit,
+		resourcecontrol.WorkloadNotebook:    unit,
 	}, registry)
 	if err != nil {
 		t.Fatal(err)
@@ -75,8 +75,8 @@ func TestRuntimeResourceAdmissionMatchesCompilerMemoryFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := controller.Snapshot().Used.MemoryBytes; got != 1_000_000_000 {
-		t.Fatalf("Java admission memory = %d, want 1000000000", got)
+	if got := controller.Snapshot().Used.MemoryBytes; got != 1<<30 {
+		t.Fatalf("Java admission memory = %d, want 1 GiB", got)
 	}
 	javaLease.Release()
 
@@ -90,10 +90,9 @@ func TestRuntimeResourceAdmissionMatchesCompilerMemoryFloor(t *testing.T) {
 	pythonLease.Release()
 }
 
-func TestRuntimeResourceAdmissionChargesDockerOnlyWhenUsed(t *testing.T) {
+func TestRuntimeResourceAdmissionSharesSlotsAcrossLocalAndDocker(t *testing.T) {
 	governor, err := resourcegovernor.New(resourcegovernor.NodeResources{Capacity: resourcegovernor.Resources{
-		Slots: 2, DockerContainers: 1,
-	}})
+		Slots: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +107,7 @@ func TestRuntimeResourceAdmissionChargesDockerOnlyWhenUsed(t *testing.T) {
 
 	dockerLease, err := acquireHandlerRuntimeResource(
 		context.Background(), controller, resourcecontrol.WorkloadRun,
-		"alice", "project", "docker-run", "python:3.10", "python", "python:3.10-slim", true,
+		"alice", "project", "docker-run", "python:3.10", "python", "python:3.10-slim",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -116,12 +115,12 @@ func TestRuntimeResourceAdmissionChargesDockerOnlyWhenUsed(t *testing.T) {
 	defer dockerLease.Release()
 	localLease, err := acquireHandlerRuntimeResource(
 		context.Background(), controller, resourcecontrol.WorkloadRun,
-		"bob", "project", "local-run", "", "python", "", false,
+		"bob", "project", "local-run", "", "python", "",
 	)
 	if err != nil {
-		t.Fatalf("local run was blocked by the occupied Docker token: %v", err)
+		t.Fatalf("local run was blocked despite available resources: %v", err)
 	}
-	if used := controller.Snapshot().Used; used.Slots != 2 || used.DockerContainers != 1 {
+	if used := controller.Snapshot().Used; used.Slots != 2 {
 		t.Fatalf("mixed local/Docker resource usage = %+v", used)
 	}
 	localLease.Release()

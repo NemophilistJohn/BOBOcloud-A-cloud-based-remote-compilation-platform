@@ -59,7 +59,6 @@ type serverServiceCapability struct {
 }
 
 type serverCapabilityLimits struct {
-	RunMaxConcurrent               int                 `json:"runMaxConcurrent"`
 	ExecutionMaxSessionSeconds     int                 `json:"executionMaxSessionSeconds"`
 	TerminalMaxSessionSeconds      int                 `json:"terminalMaxSessionSeconds"`
 	PackageOperationTimeoutSeconds int                 `json:"packageOperationTimeoutSeconds"`
@@ -133,7 +132,6 @@ func (h *HTTPHandler) serverCapabilities() serverCapabilityDescriptor {
 	if h.Collaboration != nil {
 		descriptor.Transport.WebSocket.Paths = append(descriptor.Transport.WebSocket.Paths, "/collaboration")
 	}
-	descriptor.Limits.RunMaxConcurrent = cfg.DockerMaxContainers
 	descriptor.Limits.ExecutionMaxSessionSeconds = cfg.ExecutionMaxSessionSeconds
 	descriptor.Limits.PackageOperationTimeoutSeconds = cfg.PackageOperationTimeoutSeconds
 	if descriptor.Capabilities.Terminal {

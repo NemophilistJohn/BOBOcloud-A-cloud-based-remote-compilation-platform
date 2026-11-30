@@ -429,7 +429,7 @@ func (h *DAPHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	dapResourceLease, resourceErr := acquireHandlerRuntimeResource(
 		r.Context(), h.Resources, resourcecontrol.WorkloadDAP, user.ID,
 		projectResourceScope(workspaceKey, start.Workspace.TeamID, start.Workspace.ProjectID),
-		"dap:"+auth.GenerateToken(), runtime.RuntimeID, languageID, runtime.DockerImage, true,
+		"dap:"+auth.GenerateToken(), runtime.RuntimeID, languageID, runtime.DockerImage,
 	)
 	if resourceErr != nil {
 		writeDAPControlError(conn, resourcePressureErrorCode, resourcePressureMessage)

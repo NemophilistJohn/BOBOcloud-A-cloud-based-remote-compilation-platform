@@ -82,8 +82,6 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 		cpu := profile.CPUMillicores
 		if cpu == 0 {
 			cpu = fallbackCPU
-		} else if workload != WorkloadMaintenance {
-			cpu = max(cpu, fallbackCPU)
 		}
 		memory, err := megabytesToBytes(profile.MemoryMB)
 		if err != nil {
@@ -91,8 +89,6 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 		}
 		if memory == 0 {
 			memory = fallbackMemory
-		} else if workload != WorkloadMaintenance {
-			memory = max(memory, fallbackMemory)
 		}
 		ephemeral, err := megabytesToBytes(profile.EphemeralMB)
 		if err != nil {
@@ -103,16 +99,25 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 			EphemeralBytes: ephemeral, Inodes: profile.Inodes,
 			Devices: cloneDevices(profile.Devices),
 		}
-		switch workload {
-		case WorkloadTask, WorkloadTerminal, WorkloadPackage, WorkloadNotebook:
-			resources.DockerContainers = 1
-		}
 		profiles[workload] = resources
 	}
 	info.Profiles = profiles
 
-	dockerSlots := int64(max(cfg.DockerMaxContainers, 1))
-	configuredSlots := dockerSlots
+	// Infer a scheduling safety bound from memory, independently of Docker
+	// startup concurrency. Individual requests still reserve their full vector.
+	runtimeSlots := int64(64)
+	if detected.MemoryBytes > 0 {
+		smallest := profiles[WorkloadRun].MemoryBytes
+		for _, demand := range profiles {
+			if demand.MemoryBytes > 0 && demand.MemoryBytes < smallest {
+				smallest = demand.MemoryBytes
+			}
+		}
+		if smallest > 0 {
+			runtimeSlots = max(1, detected.MemoryBytes/smallest)
+		}
+	}
+	configuredSlots := runtimeSlots
 	if cfg.LSPEnabled {
 		configuredSlots, err = addNonnegative(configuredSlots, int64(max(cfg.LSPMaxSessions, 0)))
 		if err != nil {
@@ -130,7 +135,7 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 		return nil, info, fmt.Errorf("configured maintenance slot: %w", err)
 	}
 	worstDocker := maximumResources(profiles[WorkloadRun], profiles[WorkloadTask], profiles[WorkloadTerminal], profiles[WorkloadPackage], profiles[WorkloadNotebook])
-	required, err := multiplyResources(worstDocker, dockerSlots)
+	required, err := multiplyResources(worstDocker, runtimeSlots)
 	if err != nil {
 		return nil, info, fmt.Errorf("docker resource capacity: %w", err)
 	}
@@ -166,14 +171,13 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 	}
 
 	capacity := resourcegovernor.Resources{
-		Slots:            chooseCapacity(settings.SlotCapacity, configuredSlots),
-		DockerContainers: dockerSlots,
-		CPUMillicores:    chooseCapacity(settings.CPUCapacityMillicores, detected.CPUMillicores),
-		MemoryBytes:      chooseCapacity(memoryCapacity, detected.MemoryBytes),
-		PIDs:             chooseCapacity(settings.PIDCapacity, detected.PIDs),
-		EphemeralBytes:   chooseCapacity(ephemeralCapacity, detected.EphemeralBytes),
-		Inodes:           chooseCapacity(settings.InodeCapacity, detected.Inodes),
-		Devices:          cloneDevices(settings.Devices),
+		Slots:          chooseCapacity(settings.SlotCapacity, configuredSlots),
+		CPUMillicores:  chooseCapacity(settings.CPUCapacityMillicores, detected.CPUMillicores),
+		MemoryBytes:    chooseCapacity(memoryCapacity, detected.MemoryBytes),
+		PIDs:           chooseCapacity(settings.PIDCapacity, detected.PIDs),
+		EphemeralBytes: chooseCapacity(ephemeralCapacity, detected.EphemeralBytes),
+		Inodes:         chooseCapacity(settings.InodeCapacity, detected.Inodes),
+		Devices:        cloneDevices(settings.Devices),
 	}
 	capacity.CPUMillicores, err = fallbackCapacity(capacity.CPUMillicores, required.CPUMillicores, settings.CPUReservePercent)
 	if err != nil {
@@ -213,7 +217,7 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 		}
 		clampAutoReserve(&reserve, capacity, largestEnabled)
 	}
-	info.Node = resourcegovernor.NodeResources{Capacity: capacity, Reserve: reserve}
+	info.Node = resourcegovernor.NodeResources{Capacity: capacity, Reserve: reserve, SharedCPU: true}
 	governor, err := resourcegovernor.New(info.Node)
 	if err != nil {
 		return nil, info, err
@@ -235,6 +239,7 @@ func Build(cfg *config.Config, detected hostresource.Capacity, registry *metrics
 	if err != nil {
 		return nil, info, err
 	}
+	controller.SetMemoryAvailability(hostresource.AvailableMemory, reserve.MemoryBytes)
 	return controller, info, nil
 }
 
@@ -272,7 +277,6 @@ func percentage(value int64, percent int) int64 {
 }
 
 func clampAutoReserve(reserve *resourcegovernor.Resources, capacity, largestEnabled resourcegovernor.Resources) {
-	reserve.DockerContainers = clampReserveDimension(capacity.DockerContainers, reserve.DockerContainers, largestEnabled.DockerContainers)
 	reserve.CPUMillicores = clampReserveDimension(capacity.CPUMillicores, reserve.CPUMillicores, largestEnabled.CPUMillicores)
 	reserve.MemoryBytes = clampReserveDimension(capacity.MemoryBytes, reserve.MemoryBytes, largestEnabled.MemoryBytes)
 	reserve.PIDs = clampReserveDimension(capacity.PIDs, reserve.PIDs, largestEnabled.PIDs)
@@ -295,7 +299,6 @@ func maximumResources(resources ...resourcegovernor.Resources) resourcegovernor.
 	result := resourcegovernor.Resources{Devices: make(map[string]int64)}
 	for _, value := range resources {
 		result.Slots = max(result.Slots, value.Slots)
-		result.DockerContainers = max(result.DockerContainers, value.DockerContainers)
 		result.CPUMillicores = max(result.CPUMillicores, value.CPUMillicores)
 		result.MemoryBytes = max(result.MemoryBytes, value.MemoryBytes)
 		result.PIDs = max(result.PIDs, value.PIDs)
@@ -313,7 +316,7 @@ func multiplyResources(value resourcegovernor.Resources, factor int64) (resource
 		return resourcegovernor.Resources{}, fmt.Errorf("negative resource multiplier")
 	}
 	values := []*int64{
-		&value.Slots, &value.DockerContainers, &value.CPUMillicores, &value.MemoryBytes, &value.PIDs,
+		&value.Slots, &value.CPUMillicores, &value.MemoryBytes, &value.PIDs,
 		&value.EphemeralBytes, &value.Inodes,
 	}
 	for _, item := range values {
@@ -341,7 +344,6 @@ func addResourcesChecked(target *resourcegovernor.Resources, value resourcegover
 		value  int64
 	}{
 		{&target.Slots, value.Slots},
-		{&target.DockerContainers, value.DockerContainers},
 		{&target.CPUMillicores, value.CPUMillicores},
 		{&target.MemoryBytes, value.MemoryBytes},
 		{&target.PIDs, value.PIDs},

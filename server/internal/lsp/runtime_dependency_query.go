@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"bobocloud-server/internal/dockerstart"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -23,6 +24,21 @@ var runtimeDependencyImageID = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 // selected runtime's installed libraries.
 func RuntimeDependencyAPIQuery(ctx context.Context, imageID, language, runtimeID, revision string, query DependencyAPIQuery) (DependencyAPIIndexPage, error) {
 	return runtimeDependencyAPIQuery(ctx, imageID, language, runtimeID, revision, query, runRuntimeDependencyProbe)
+}
+
+// NewRuntimeDependencyAPIQuery binds short-lived probes to the same daemon
+// startup budget used by interactive runtimes and analyzer adapters.
+func NewRuntimeDependencyAPIQuery(limiter *dockerstart.Limiter) func(context.Context, string, string, string, string, DependencyAPIQuery) (DependencyAPIIndexPage, error) {
+	return func(ctx context.Context, imageID, language, runtimeID, revision string, query DependencyAPIQuery) (DependencyAPIIndexPage, error) {
+		return runtimeDependencyAPIQuery(ctx, imageID, language, runtimeID, revision, query, func(ctx context.Context, imageID, language, module string) ([]byte, error) {
+			release, err := limiter.Acquire(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			return runRuntimeDependencyProbe(ctx, imageID, language, module)
+		})
+	}
 }
 
 type runtimeDependencyProbe func(context.Context, string, string, string) ([]byte, error)

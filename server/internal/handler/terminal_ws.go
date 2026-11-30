@@ -901,7 +901,7 @@ func (h *WSHandler) HandleTerminalWebSocket(w http.ResponseWriter, r *http.Reque
 	resourceLease, resourceErr := acquireHandlerRuntimeResource(
 		ctx, h.Resources, resourcecontrol.WorkloadTerminal, user.ID,
 		projectResourceScope(activityKey, teamID, projectID), "terminal:"+auth.GenerateToken(),
-		runtime.RuntimeID, runtime.Language, runtime.DockerImage, true,
+		runtime.RuntimeID, runtime.Language, runtime.DockerImage,
 	)
 	if resourceErr != nil {
 		_ = writer.control(map[string]any{"type": "terminal.error", "code": resourcePressureErrorCode, "message": resourcePressureMessage})

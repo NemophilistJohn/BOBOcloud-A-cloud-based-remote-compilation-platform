@@ -158,7 +158,6 @@ func (dp *Pool) discardForUserAndWaitContext(ctx context.Context, containerID, u
 		return err
 	}
 	if dp.discardActiveLease(containerID, userID) {
-		dp.wakeNextQueued()
 	}
 	return nil
 }
@@ -337,7 +336,6 @@ func (dp *Pool) finishQuarantinedContainerRemoval(containerID string) {
 	callbacks := dp.takeContainerRemovalCallbacksLocked(containerID)
 	dp.mu.Unlock()
 	runContainerRemovalCallbacks(callbacks)
-	dp.wakeNextQueued()
 }
 
 func (dp *Pool) registerContainerRemovalCallback(containerID string, callback func()) bool {

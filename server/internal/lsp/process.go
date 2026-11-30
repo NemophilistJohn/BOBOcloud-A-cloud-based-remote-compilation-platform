@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"bobocloud-server/internal/dockerstart"
 	"bobocloud-server/internal/metrics"
 	"bobocloud-server/internal/safefile"
 )
@@ -207,7 +208,7 @@ func (p *execProcess) Kill() error {
 	return p.cmd.Process.Kill()
 }
 
-type ExecStarter struct{}
+type ExecStarter struct{ StartLimiter *dockerstart.Limiter }
 
 func analysisEnvironment(cache string, docker bool) map[string]string {
 	base := cache
@@ -297,9 +298,9 @@ func launchCommand(spec LaunchSpec, docker bool) []string {
 	return spec.Server.StandardCommand
 }
 
-func (ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
+func (starter ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
 	if spec.Docker {
-		return startDockerProcess(ctx, spec)
+		return starter.startDockerProcess(ctx, spec)
 	}
 	workspace, err := safefile.RealDirectory(spec.Workspace)
 	if err != nil {
@@ -322,6 +323,10 @@ func (ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) 
 }
 
 func startDockerProcess(ctx context.Context, spec LaunchSpec) (Process, error) {
+	return (ExecStarter{}).startDockerProcess(ctx, spec)
+}
+
+func (starter ExecStarter) startDockerProcess(ctx context.Context, spec LaunchSpec) (Process, error) {
 	image := strings.TrimSpace(spec.Server.Docker.Image)
 	if image == "" {
 		image = strings.TrimSpace(spec.RuntimeImage)
@@ -386,6 +391,11 @@ func startDockerProcess(ctx context.Context, spec LaunchSpec) (Process, error) {
 	}
 	args = append(args, image)
 	args = append(args, command...)
+	releaseStart, err := starter.StartLimiter.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseStart()
 	launchStarted := time.Now()
 	process, err := startCommand(exec.CommandContext(ctx, "docker", args...), spec.SessionID)
 	if spec.Metrics != nil {
@@ -394,8 +404,14 @@ func startDockerProcess(ctx context.Context, spec LaunchSpec) (Process, error) {
 	if err != nil {
 		return nil, err
 	}
+	managed := &dockerProcess{Process: process, name: name, release: releasePinnedMounts}
 	releaseOnError = false
-	return &dockerProcess{Process: process, name: name, release: releasePinnedMounts}, nil
+	if err := dockerstart.WaitRunning(ctx, name); err != nil {
+		_ = managed.Kill()
+		go func() { _ = managed.Wait() }()
+		return nil, err
+	}
+	return managed, nil
 }
 
 func validateDockerMountSource(value string) (string, error) {

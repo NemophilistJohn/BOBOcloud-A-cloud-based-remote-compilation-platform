@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"bobocloud-server/internal/config"
-	"bobocloud-server/internal/hostresource"
 	"bobocloud-server/internal/resourcegovernor"
 )
 
@@ -432,35 +430,4 @@ func TestFairQueueAgedRequestReservesItsMissingResources(t *testing.T) {
 	oldLease.Release()
 	youngLease := requireFairQueueLease(t, receiveFairQueueResult(t, youngResult), "young-small")
 	youngLease.Release()
-}
-
-func TestBuildUsesDockerMaxContainersAsIndependentCapacity(t *testing.T) {
-	cfg := config.Default()
-	cfg.DockerMaxContainers = 3
-	controller, info, err := Build(cfg, hostresource.Capacity{
-		CPUMillicores: 8_000, MemoryBytes: 16_000_000_000, PIDs: 32_000,
-		EphemeralBytes: 100_000_000_000, Inodes: 1_000_000,
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if controller == nil {
-		t.Fatal("builder returned no controller")
-	}
-	if got := info.Node.Capacity.DockerContainers; got != int64(cfg.DockerMaxContainers) {
-		t.Fatalf("Docker container capacity = %d, want %d", got, cfg.DockerMaxContainers)
-	}
-	for _, workload := range []Workload{WorkloadTask, WorkloadTerminal, WorkloadPackage, WorkloadNotebook} {
-		if got := info.Profiles[workload].DockerContainers; got != 1 {
-			t.Fatalf("%s Docker container demand = %d, want 1", workload, got)
-		}
-	}
-	for _, workload := range []Workload{WorkloadRun, WorkloadLSP, WorkloadDAP, WorkloadMaintenance} {
-		if got := info.Profiles[workload].DockerContainers; got != 0 {
-			t.Fatalf("%s Docker container demand = %d, want 0", workload, got)
-		}
-	}
-	if snapshot := controller.Snapshot(); snapshot.Usable.DockerContainers != int64(cfg.DockerMaxContainers) {
-		t.Fatalf("usable Docker container capacity = %d, want %d", snapshot.Usable.DockerContainers, cfg.DockerMaxContainers)
-	}
 }

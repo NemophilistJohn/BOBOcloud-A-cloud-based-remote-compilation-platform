@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"bobocloud-server/internal/dockerstart"
 	"bobocloud-server/internal/metrics"
 	"bobocloud-server/internal/safefile"
 )
@@ -52,7 +53,7 @@ type ChildConnectionProvider interface {
 	OpenChild(context.Context) (io.ReadWriteCloser, error)
 }
 
-type ExecStarter struct{}
+type ExecStarter struct{ StartLimiter *dockerstart.Limiter }
 
 type execProcess struct {
 	cmd    *exec.Cmd
@@ -448,7 +449,7 @@ func ensureDAPInternalNetwork() error {
 	return nil
 }
 
-func (ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
+func (starter ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) {
 	var releaseDependencyMount func()
 	if strings.TrimSpace(spec.DependencyRoot) != "" {
 		mountStarted := time.Now()
@@ -468,6 +469,12 @@ func (ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) 
 		releaseDependencyMountAfterStartError(releaseDependencyMount, err)
 		return nil, err
 	}
+	releaseStart, err := starter.StartLimiter.Acquire(ctx)
+	if err != nil {
+		releaseDependencyMountAfterStartError(releaseDependencyMount, err)
+		return nil, err
+	}
+	defer releaseStart()
 	launchStarted := time.Now()
 	var process Process
 	if spec.Adapter.Transport == "tcp" {
@@ -485,6 +492,18 @@ func (ExecStarter) Start(ctx context.Context, spec LaunchSpec) (Process, error) 
 	if err != nil {
 		releaseDependencyMountAfterStartError(releaseDependencyMount, err)
 		return nil, err
+	}
+	if spec.Adapter.Transport != "tcp" && spec.Adapter.Transport != "unix" {
+		if err := dockerstart.WaitRunning(ctx, name); err != nil {
+			_ = process.Kill()
+			go func() {
+				_ = process.Wait()
+				if releaseDependencyMount != nil {
+					releaseDependencyMount()
+				}
+			}()
+			return nil, err
+		}
 	}
 	return wrapDAPDependencyProcess(process, releaseDependencyMount), nil
 }

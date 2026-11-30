@@ -53,7 +53,7 @@ func (h *WSHandler) runProjectTask(ctx context.Context, runID string, sess *mode
 	}
 	resourceLease, resourceErr := acquireHandlerRuntimeResource(
 		ctx, h.Resources, resourcecontrol.WorkloadTask, sess.UserID, runSessionResourceScope(sess), runID,
-		runtimeDef.RuntimeID, runtimeDef.Language, runtimeDef.DockerImage, true,
+		runtimeDef.RuntimeID, runtimeDef.Language, runtimeDef.DockerImage,
 	)
 	if resourceErr != nil {
 		failRunAdmission(output, resourceErr)

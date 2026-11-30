@@ -1936,7 +1936,7 @@ func (h *HTTPHandler) applyProjectEnvironmentAction(w http.ResponseWriter, r *ht
 	workspaceKey := resolved.folderKey
 	environmentResourceLease, resourceErr := acquireHandlerRuntimeResource(
 		r.Context(), h.Resources, resourcecontrol.WorkloadPackage, userID, environmentResourceScope(environment), "environment:"+workspaceKey+":"+action,
-		environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image, true,
+		environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image,
 	)
 	if resourceErr != nil {
 		writeResourcePressure(w)
@@ -2136,7 +2136,7 @@ func (h *HTTPHandler) applyProjectEnvironmentClearCache(w http.ResponseWriter, r
 	cacheResourceLease, resourceErr := acquireHandlerRuntimeResource(
 		r.Context(), h.Resources, resourcecontrol.WorkloadPackage, userID,
 		environmentResourceScope(environment), "environment-cache:"+environment.Workspace.ID,
-		environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image, false,
+		environment.Runtime.ID, environment.Language.ID, environment.Runtime.Image,
 	)
 	if resourceErr != nil {
 		writeResourcePressure(w)

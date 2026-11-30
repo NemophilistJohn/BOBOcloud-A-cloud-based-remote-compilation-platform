@@ -68,7 +68,6 @@ export interface ServerSessionLimits {
 }
 
 export interface NegotiatedServerLimits {
-  readonly runMaxConcurrent: number;
   readonly terminalMaxSessionSeconds: number;
   readonly lsp: ServerSessionLimits;
   readonly dap: ServerSessionLimits;

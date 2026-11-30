@@ -489,7 +489,7 @@ func (m *Manager) Start(sessionContext SessionContext) (*Session, error) {
 		admissionStarted := time.Now()
 		resourceLease, err = m.opts.ResourceController.TryAcquireWithDemand(
 			resourcecontrol.WorkloadDAP, sessionContext.UserID, id,
-			resourcegovernor.Resources{DockerContainers: 1},
+			resourcegovernor.Resources{},
 		)
 		m.observeStage("dap.resource.admission", admissionStarted)
 		if err != nil {

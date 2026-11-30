@@ -4,7 +4,7 @@ package runtimepolicy
 
 import "strings"
 
-const CompilerMemoryFloorBytes = int64(1_000_000_000)
+const CompilerMemoryFloorBytes = int64(1 << 30)
 
 // MinimumMemoryBytes returns a runtime-specific lower bound. Runtime and
 // language identities are preferred; image prefixes preserve compatibility for

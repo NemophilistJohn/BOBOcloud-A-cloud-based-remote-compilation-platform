@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"bobocloud-server/internal/containercleanup"
+	"bobocloud-server/internal/dockerstart"
 	"bobocloud-server/internal/metrics"
 	"bobocloud-server/internal/resourceunit"
 	"bobocloud-server/internal/runtimepolicy"
@@ -51,16 +52,17 @@ type shutdownAttempt struct {
 //	L2: 本地已有镜像 → 创建新容器
 //	L3: 从 Docker Hub 拉取镜像 → 创建容器
 type Pool struct {
-	hotPool     map[hotPoolKey]chan string
-	imageLocal  map[string]bool
-	poolSize    int
-	maxTotal    int
-	maxIdle     int
-	activeCount int
-	idleCount   int
-	closed      bool
-	mu          sync.Mutex
-	sec         security.Policy
+	hotPool          map[hotPoolKey]chan string
+	imageLocal       map[string]bool
+	poolSize         int
+	startLimiter     *dockerstart.Limiter
+	warmReservations int
+	maxIdle          int
+	activeCount      int
+	idleCount        int
+	closed           bool
+	mu               sync.Mutex
+	sec              security.Policy
 
 	// LRU 追踪
 	lruByImage         map[string]time.Time
@@ -75,9 +77,6 @@ type Pool struct {
 	userBackgroundCreates map[string]int
 	userContainerLimits   map[string]int
 	deletedUsers          map[string]bool
-
-	// Phase 2: 请求队列
-	queue *RequestQueue
 
 	// Phase 3: 容器复用（按用户隔离）
 	idlePool                  map[string][]string // image → containerIDs (LRU, most recent first)
@@ -121,26 +120,21 @@ type UserQuotaProvider interface {
 
 // NewPool 创建 Docker 容器池
 func NewPool(
-	hotPoolSize, maxTotal, maxIdle int,
+	hotPoolSize, maxIdle int,
 	memLimit, cpuLimit string,
 	replenishInterval time.Duration,
 	sec security.Policy,
-	queueSize, queueTimeoutSec int,
 	registryMirrors []string,
 	pullTimeout time.Duration,
 	userDataDir string,
+	startLimiter *dockerstart.Limiter,
 ) *Pool {
-	var rq *RequestQueue
-	if queueSize > 0 {
-		rq = NewRequestQueue(queueSize, time.Duration(queueTimeoutSec)*time.Second)
-	}
-
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	dp := &Pool{
 		hotPool:                   make(map[hotPoolKey]chan string),
 		imageLocal:                make(map[string]bool),
 		poolSize:                  hotPoolSize,
-		maxTotal:                  maxTotal,
+		startLimiter:              startLimiter,
 		maxIdle:                   maxIdle,
 		sec:                       sec,
 		lruByImage:                make(map[string]time.Time),
@@ -153,7 +147,6 @@ func NewPool(
 		userBackgroundCreates:     make(map[string]int),
 		userContainerLimits:       make(map[string]int),
 		deletedUsers:              make(map[string]bool),
-		queue:                     rq,
 		idlePool:                  make(map[string][]string),
 		containerUser:             make(map[string]string),
 		containerContext:          make(map[string]string),
@@ -179,12 +172,6 @@ func NewPool(
 }
 
 func (dp *Pool) SetMetrics(registry *metrics.Registry) { dp.metrics = registry }
-
-func (dp *Pool) observeQueueDepth() {
-	if dp.metrics != nil && dp.queue != nil {
-		dp.metrics.ObserveQueueDepth(metrics.WorkloadDocker, int64(dp.queue.QueueLen()))
-	}
-}
 
 const maxPoolOutputRetentionBytes = 16 << 20
 
@@ -579,10 +566,6 @@ func (dp *Pool) DestroyUserContainersContext(ctx context.Context, userID string)
 	}
 	dp.deletedUsers[userID] = true
 	dp.mu.Unlock()
-	if dp.queue != nil {
-		dp.queue.RemoveByUser(userID, fmt.Errorf("user %s was deleted", userID))
-		dp.observeQueueDepth()
-	}
 
 	ids, pending, background := dp.snapshotUserContainersForDeletion(userID)
 	if pending > 0 || background > 0 {
@@ -605,7 +588,6 @@ func (dp *Pool) DestroyUserContainersContext(ctx context.Context, userID string)
 		}
 		if dp.forgetConfirmedUserContainer(id, userID) {
 			destroyed++
-			dp.wakeNextQueued()
 		}
 	}
 
@@ -1032,26 +1014,9 @@ func (dp *Pool) acquireForUser(ctx context.Context, userID, runtimeID, image, ca
 		}()
 	}
 
-	// 先尝试直接获取：热池(L1)/空闲池(L2) 命中，或仍有容量新建(L3/L4)。
-	// 注意：activeCount 包含热池中预创建的空闲容器，故 activeCount >= maxTotal
-	// 并不代表"全部忙"。acquireInternal 在 L3/L4 容量满时会尝试淘汰其它用户的
-	// 空闲热池容器来腾出槽位；只有真正无可复用容器且无法新建时才进入排队。
 	id, err := dp.acquireInternal(ctx, userID, runtimeID, image, output, cacheKey, volumes, env)
 	if err == nil {
 		return dp.finishUserAcquisition(ctx, id, userID)
-	}
-
-	// 直接获取失败且全局已满 -> 进入排队等待其它请求释放
-	dp.mu.Lock()
-	full := dp.totalContainersLocked() >= dp.maxTotal
-	dp.mu.Unlock()
-
-	if full && dp.queue != nil && userID != "" {
-		id, err = dp.acquireViaQueue(ctx, userID, runtimeID, image, cacheKey, volumes, env, output)
-		if err == nil {
-			return dp.finishUserAcquisition(ctx, id, userID)
-		}
-		return "", err
 	}
 
 	return "", err
@@ -1082,85 +1047,6 @@ func (dp *Pool) discardAcquiredContainer(ctx context.Context, containerID, userI
 	}
 }
 
-// acquireViaQueue 通过请求队列等待容器
-func (dp *Pool) acquireViaQueue(ctx context.Context, userID, runtimeID, image, cacheKey string, volumes, env map[string]string, output session.OutputWriter) (string, error) {
-	queuedAt := time.Now()
-	defer func() {
-		if dp.metrics != nil {
-			dp.metrics.Observe("queue.wait", time.Since(queuedAt))
-			dp.metrics.Observe("queue.docker.wait", time.Since(queuedAt))
-		}
-	}()
-	if output != nil {
-		dp.mu.Lock()
-		activeCount, maxTotal := dp.activeCount, dp.maxTotal
-		dp.mu.Unlock()
-		output.WriteStatus("docker", fmt.Sprintf("All containers busy (%d/%d), entering queue...",
-			activeCount, maxTotal))
-	}
-
-	timeout := dp.queue.Timeout()
-	if timeout <= 0 {
-		timeout = 60 * time.Second
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	for {
-		resultCh := make(chan QueueResult, 1)
-		req := &QueueRequest{
-			UserID: userID, Image: image, ResultCh: resultCh,
-			Ctx: ctx, CreatedAt: time.Now(),
-		}
-		if err := dp.queue.Enqueue(req); err != nil {
-			dp.observeQueueDepth()
-			return "", err
-		}
-		dp.observeQueueDepth()
-		// Enqueue first, then recheck deletion. In either ordering, account
-		// deletion can now observe and remove this exact queued request.
-		dp.mu.Lock()
-		deleted := dp.deletedUsers[userID]
-		dp.mu.Unlock()
-		if deleted {
-			dp.queue.Remove(req)
-			dp.observeQueueDepth()
-			return "", fmt.Errorf("user %s is no longer available", userID)
-		}
-
-		select {
-		case result := <-resultCh:
-			if result.Error != nil {
-				return "", result.Error
-			}
-			// Release only signals that capacity may now be available. The
-			// requester acquires its own image/user container so /persist mounts
-			// can never be transferred across users.
-			id, err := dp.acquireInternal(ctx, userID, runtimeID, image, output, cacheKey, volumes, env)
-			if err == nil {
-				return id, nil
-			}
-			if !strings.Contains(err.Error(), "maximum container count") {
-				dp.wakeNextQueued()
-				return "", err
-			}
-			// A concurrent request won the released slot. Re-enter FIFO until
-			// this request's original timeout expires.
-		case <-ctx.Done():
-			dp.queue.Remove(req)
-			dp.observeQueueDepth()
-			return "", fmt.Errorf("queue wait cancelled: %w", ctx.Err())
-		case <-timer.C:
-			dp.queue.Remove(req)
-			dp.queue.RecordTimeout()
-			dp.observeQueueDepth()
-			return "", fmt.Errorf("request timed out after %v waiting for container", timeout)
-		}
-	}
-}
-
-// acquireInternal 实际获取容器的内部实现。
-// Phase 3: L1=热池 → L2=空闲复用池 → L3=本地镜像创建 → L4=拉取镜像创建
 func (dp *Pool) acquireInternal(ctx context.Context, userID, runtimeID, image string, output session.OutputWriter, cacheKey string, contextVolumes, contextEnv map[string]string) (string, error) {
 	// Build an owned, non-nil option set before reserving global capacity. Cache
 	// v2 deliberately has no legacy user defaults, while dependency/toolchain
@@ -1247,56 +1133,9 @@ func (dp *Pool) acquireInternal(ctx context.Context, userID, runtimeID, image st
 		dp.mu.Unlock()
 		return "", fmt.Errorf("user %s is no longer available", userID)
 	}
-	if dp.totalContainersLocked() >= dp.maxTotal {
-		// 容量满：尝试淘汰一个其它用户的空闲热池容器腾出槽位。
-		// 这样即使活跃用户没有命中自己的热池（例如预热时容量不足未为其创建），
-		// 也能从闲置用户的预热容器中回收一个槽位，而不必无限排队。
-		evictedID, evictedUser := dp.tryEvictHotPoolLocked(userID)
-		evictedIdle := false
-		if evictedID == "" {
-			evictedID, evictedUser = dp.tryEvictIdlePoolLocked(userID)
-			evictedIdle = evictedID != ""
-		}
-		if evictedID == "" {
-			dp.mu.Unlock()
-			return "", fmt.Errorf("maximum container count (%d) reached", dp.maxTotal)
-		}
-		poolKind := "hot"
-		if evictedIdle {
-			poolKind = "idle"
-		}
-		dp.quarantinePooledContainerLocked(evictedID, poolKind)
-		dp.mu.Unlock()
-		if err := dp.removeQuarantinedContainer(evictedID); err != nil {
-			return "", fmt.Errorf("evict pooled container %s: %w", shortContainerID(evictedID), err)
-		}
-
-		// Container absence, capacity reservation, and deletion state are all
-		// revalidated because another request may claim the released slot while
-		// docker rm is in flight.
-		dp.mu.Lock()
-		if dp.closed {
-			dp.mu.Unlock()
-			return "", fmt.Errorf("docker pool is shutting down")
-		}
-		if dp.deletedUsers[userID] {
-			dp.mu.Unlock()
-			return "", fmt.Errorf("user %s is no longer available", userID)
-		}
-		if dp.totalContainersLocked() >= dp.maxTotal {
-			dp.mu.Unlock()
-			return "", fmt.Errorf("maximum container count (%d) reached", dp.maxTotal)
-		}
-		dp.activeCount++
-		activeReservationOwned = true
-		dp.mu.Unlock()
-		slog.Info("Evicted pooled container to free slot for new container",
-			"evicted_id", evictedID[:12], "from_user", evictedUser, "for_user", userID, "image", image)
-	} else {
-		dp.activeCount++
-		activeReservationOwned = true
-		dp.mu.Unlock()
-	}
+	dp.activeCount++
+	activeReservationOwned = true
+	dp.mu.Unlock()
 
 	if !dp.hasLocalImage(image) {
 		if output != nil {
@@ -1491,7 +1330,6 @@ func (dp *Pool) releaseInternal(containerID, userID string, onSafe func()) {
 		}
 		return
 	}
-	defer dp.wakeNextQueued()
 	if evicted != "" {
 		if err := dp.removeQuarantinedContainer(evicted); err != nil {
 			slog.Warn("Evicted idle container removal was not confirmed", "container_id", shortContainerID(evicted), "error", err)
@@ -1571,27 +1409,6 @@ func (dp *Pool) returnActiveContainerToIdle(containerID, userID string) (returne
 	return true, false, evicted, image, dp.idleCount
 }
 
-// wakeNextQueued only signals a waiter to retry acquisition. It deliberately
-// never hands over a running container: its image and /persist bind mount are
-// immutable and belong to the releasing user.
-func (dp *Pool) wakeNextQueued() {
-	if dp.queue == nil {
-		return
-	}
-	if req := dp.queue.DequeueNext(); req != nil {
-		dp.observeQueueDepth()
-		select {
-		case req.ResultCh <- QueueResult{}:
-		default:
-		}
-	} else {
-		dp.observeQueueDepth()
-	}
-}
-
-// ---------- Phase 3: 空闲复用池操作 ----------
-
-// tryIdlePool reuses only an exact owner and cache mount generation match.
 func (dp *Pool) tryIdlePool(image, userID, cacheKey string) string {
 	for {
 		dp.mu.Lock()
@@ -1698,9 +1515,14 @@ func (dp *Pool) resetContainerForReuse(containerID string) error {
 		}
 	}
 
-	restartStarted := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	releaseStart, acquireErr := dp.startLimiter.Acquire(ctx)
+	if acquireErr != nil {
+		return acquireErr
+	}
+	defer releaseStart()
+	restartStarted := time.Now()
 	output, restartErr := dp.executeDockerCommand(ctx, containerRestartArguments(containerID)...)
 	if dp.metrics != nil {
 		dp.metrics.Observe("container.recycle.restart", time.Since(restartStarted))
@@ -1986,26 +1808,6 @@ func (dp *Pool) decUser(userID string) {
 	dp.mu.Unlock()
 }
 
-// ---------- 队列统计 ----------
-
-// QueueStats 返回排队统计信息
-func (dp *Pool) QueueStats() map[string]interface{} {
-	dp.mu.Lock()
-	pendingRemovals := dp.pendingContainerRemovalCountLocked()
-	dp.mu.Unlock()
-	if dp.queue == nil {
-		return map[string]interface{}{"enabled": false, "pending_container_removals": pendingRemovals}
-	}
-	queued, timeout, currentLen := dp.queue.Stats()
-	return map[string]interface{}{
-		"enabled":                    true,
-		"current_length":             currentLen,
-		"total_queued":               queued,
-		"total_timeout":              timeout,
-		"pending_container_removals": pendingRemovals,
-	}
-}
-
 // ---------- 热池操作 ----------
 
 func (dp *Pool) tryHotPool(image, userID string) string {
@@ -2166,7 +1968,7 @@ func (dp *Pool) replenishHotPool(image, userID string) {
 			}
 
 			dp.mu.Lock()
-			if dp.closed || dp.deletedUsers[userID] || dp.totalContainersLocked() >= dp.maxTotal {
+			if dp.closed || dp.deletedUsers[userID] {
 				dp.mu.Unlock()
 				return
 			}
@@ -2190,6 +1992,19 @@ func (dp *Pool) replenishHotPool(image, userID string) {
 			extraEnv := dp.buildPersistEnvForUser(userID, image)
 
 			keepFilling := func() bool {
+				dp.mu.Lock()
+				warmCount := dp.warmReservations
+				for _, hot := range dp.hotPool {
+					warmCount += len(hot)
+				}
+				if dp.maxIdle <= 0 || warmCount >= dp.maxIdle {
+					dp.mu.Unlock()
+					dp.decActive()
+					return false
+				}
+				dp.warmReservations++
+				dp.mu.Unlock()
+				defer func() { dp.mu.Lock(); dp.warmReservations--; dp.mu.Unlock() }()
 				ctx, cancel := context.WithTimeout(lifecycleCtx, 30*time.Second)
 				defer cancel()
 				createCtx, finishCreate, createAllowed := dp.beginContainerCreate(ctx)
@@ -2199,6 +2014,13 @@ func (dp *Pool) replenishHotPool(image, userID string) {
 				}
 				defer finishCreate()
 
+				releaseStart, ok := dp.startLimiter.TryAcquire()
+				if !ok {
+					dp.decActive()
+					return false
+				}
+				defer releaseStart()
+				createCtx = context.WithValue(createCtx, startPermitKey{}, true)
 				containerID, err := dp.createContainer(createCtx, image, image, extraVolumes, extraEnv)
 				if err != nil {
 					if containerID == "" {
@@ -2438,6 +2260,8 @@ func (dp *Pool) doPull(ctx context.Context, pullName, originalName string, outpu
 
 // ---------- 容器生命周期 ----------
 
+type startPermitKey struct{}
+
 type isolatedKernelContextKey struct{}
 
 // WithIsolatedKernel gives a uniquely keyed session the bounded, writable
@@ -2447,9 +2271,18 @@ func WithIsolatedKernel(ctx context.Context) context.Context {
 }
 
 func (dp *Pool) createContainer(ctx context.Context, runtimeID, image string, extraVolumes map[string]string, extraEnv map[string]string) (string, error) {
+	if held, _ := ctx.Value(startPermitKey{}).(bool); !held {
+		release, err := dp.startLimiter.Acquire(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer release()
+	}
+
 	if dp.createContainerHook != nil {
 		return dp.createContainerHook(ctx, image, extraVolumes, extraEnv)
 	}
+
 	isolatedKernel, _ := ctx.Value(isolatedKernelContextKey{}).(bool)
 	readOnlyRootfs := dp.readOnlyRootfs || isolatedKernel
 	policyRuntimeID := strings.TrimSpace(runtimeID)

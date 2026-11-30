@@ -49,9 +49,16 @@ type Controller struct {
 	usable   resourcegovernor.Resources
 	queue    *fairQueue
 
-	mu       sync.Mutex
-	used     resourcegovernor.Resources
-	draining bool
+	mu                 sync.Mutex
+	used               resourcegovernor.Resources
+	draining           bool
+	sharedCPU          bool
+	memoryAvailability func() (int64, bool)
+	memoryReserve      int64
+	memoryProbeTime    time.Time
+	memoryProbeValue   int64
+	memoryProbeKnown   bool
+	pressureRetry      *time.Timer
 }
 
 type Lease struct {
@@ -98,6 +105,7 @@ func newController(governor *resourcegovernor.Governor, profiles Profiles, regis
 		return nil, err
 	}
 	controller := &Controller{governor: governor, metrics: registry}
+	controller.sharedCPU = governor.SharedCPU()
 	for workload := Workload(0); workload < workloadCount; workload++ {
 		resources, exists := profiles[workload]
 		if !exists {
@@ -189,7 +197,7 @@ func (controller *Controller) TryAcquireAdmission(admission Admission) (*Lease, 
 		controller.observeAdmission(admission.Workload, metrics.AdmissionRejected, metrics.AdmissionReasonQueueFull, time.Since(started))
 		return nil, err
 	}
-	inner, err := controller.governor.TryAcquire(governorRequest(admission, resources))
+	inner, err := controller.tryAcquireLocked(admission, resources)
 	if err != nil {
 		controller.mu.Unlock()
 		controller.observeAdmission(admission.Workload, metrics.AdmissionRejected, admissionReason(err), time.Since(started))
@@ -238,7 +246,7 @@ func (controller *Controller) Acquire(ctx context.Context, admission Admission) 
 		return nil, err
 	}
 	if controller.queue.total == 0 {
-		inner, acquireErr := controller.governor.TryAcquire(governorRequest(admission, resources))
+		inner, acquireErr := controller.tryAcquireLocked(admission, resources)
 		if acquireErr == nil {
 			add(&controller.used, resources)
 			used := controller.used.Clone()
@@ -254,7 +262,11 @@ func (controller *Controller) Acquire(ctx context.Context, admission Admission) 
 			return nil, acquireErr
 		}
 	}
-	if !resourcesFit(resources, controller.usable) {
+	fitResources := resources.Clone()
+	if controller.sharedCPU {
+		fitResources.CPUMillicores = 0
+	}
+	if !resourcesFit(fitResources, controller.usable) {
 		controller.mu.Unlock()
 		err := newAdmissionError(AdmissionImpossible, admission, nil)
 		controller.observeAdmission(admission.Workload, metrics.AdmissionRejected, metrics.AdmissionReasonGlobalCapacity, time.Since(started))
@@ -273,39 +285,41 @@ func (controller *Controller) Acquire(ctx context.Context, admission Admission) 
 	controller.mu.Unlock()
 	controller.publish(events, depths, true, used, len(events) > 0)
 
-	select {
-	case result := <-item.result:
-		return result.lease, result.err
-	case <-waitCtx.Done():
-		controller.mu.Lock()
-		if item.state == queuedWaiting && controller.queue.remove(item) {
-			item.state = queuedFinished
-			events = controller.dispatchLocked(time.Now())
-			depths = controller.queue.depths()
-			used = controller.used.Clone()
-			controller.mu.Unlock()
-			code := AdmissionCancelled
-			reason := metrics.AdmissionReasonCancelled
-			outcome := metrics.AdmissionCancelled
-			if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
-				code = AdmissionQueueTimeout
-				reason = metrics.AdmissionReasonQueueTimeout
-				outcome = metrics.AdmissionRejected
-			}
-			controller.publish(events, depths, true, used, len(events) > 0)
-			if controller.metrics != nil {
-				controller.metrics.Observe("queue.resource.wait", time.Since(item.enqueuedAt))
-			}
-			controller.observeAdmission(admission.Workload, outcome, reason, time.Since(started))
-			return nil, newAdmissionError(code, admission, waitCtx.Err())
-		}
-		state := item.state
-		controller.mu.Unlock()
-		if state == queuedGranted || state == queuedFinished {
-			result := <-item.result
+	for {
+		select {
+		case result := <-item.result:
 			return result.lease, result.err
+		case <-waitCtx.Done():
+			controller.mu.Lock()
+			if item.state == queuedWaiting && controller.queue.remove(item) {
+				item.state = queuedFinished
+				events = controller.dispatchLocked(time.Now())
+				depths = controller.queue.depths()
+				used = controller.used.Clone()
+				controller.mu.Unlock()
+				code := AdmissionCancelled
+				reason := metrics.AdmissionReasonCancelled
+				outcome := metrics.AdmissionCancelled
+				if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+					code = AdmissionQueueTimeout
+					reason = metrics.AdmissionReasonQueueTimeout
+					outcome = metrics.AdmissionRejected
+				}
+				controller.publish(events, depths, true, used, len(events) > 0)
+				if controller.metrics != nil {
+					controller.metrics.Observe("queue.resource.wait", time.Since(item.enqueuedAt))
+				}
+				controller.observeAdmission(admission.Workload, outcome, reason, time.Since(started))
+				return nil, newAdmissionError(code, admission, waitCtx.Err())
+			}
+			state := item.state
+			controller.mu.Unlock()
+			if state == queuedGranted || state == queuedFinished {
+				result := <-item.result
+				return result.lease, result.err
+			}
+			return nil, newAdmissionError(AdmissionCancelled, admission, waitCtx.Err())
 		}
-		return nil, newAdmissionError(AdmissionCancelled, admission, waitCtx.Err())
 	}
 }
 
@@ -327,6 +341,7 @@ func governorRequest(admission Admission, resources resourcegovernor.Resources) 
 }
 
 func (controller *Controller) dispatchLocked(now time.Time) []admissionObservation {
+	defer controller.schedulePressureRetryLocked()
 	if controller.queue == nil || controller.draining {
 		return nil
 	}
@@ -345,7 +360,10 @@ func (controller *Controller) dispatchLocked(now time.Time) []admissionObservati
 				progressed = true
 				continue
 			}
-			barrier = resourceDeficit(candidate.item.resources, controller.governor.Available())
+			barrier = resourceDeficit(candidate.item.resources, controller.availableLocked())
+			if controller.sharedCPU {
+				barrier.CPUMillicores = 0
+			}
 		}
 
 		for _, workload := range controller.queue.weightedWorkloads() {
@@ -398,7 +416,7 @@ func (controller *Controller) tryCandidateLocked(candidate queueCandidate, now t
 			elapsed: now.Sub(item.started), queued: true, queueWait: now.Sub(item.enqueuedAt),
 		}
 	}
-	inner, err := controller.governor.TryAcquire(governorRequest(item.admission, item.resources))
+	inner, err := controller.tryAcquireLocked(item.admission, item.resources)
 	if err != nil {
 		if isInsufficient(err) {
 			return false, false, nil
@@ -444,6 +462,10 @@ func (controller *Controller) BeginDrain(cause error) {
 		return
 	}
 	controller.draining = true
+	if controller.pressureRetry != nil {
+		controller.pressureRetry.Stop()
+		controller.pressureRetry = nil
+	}
 	events := make([]admissionObservation, 0)
 	if controller.queue != nil {
 		for workload := Workload(0); workload < workloadCount; workload++ {
@@ -526,7 +548,7 @@ func (controller *Controller) QueueSnapshot() QueueSnapshot {
 }
 
 func validateMinimumDemand(value resourcegovernor.Resources) error {
-	if value.Slots < 0 || value.DockerContainers < 0 || value.CPUMillicores < 0 || value.MemoryBytes < 0 || value.PIDs < 0 || value.EphemeralBytes < 0 || value.Inodes < 0 {
+	if value.Slots < 0 || value.CPUMillicores < 0 || value.MemoryBytes < 0 || value.PIDs < 0 || value.EphemeralBytes < 0 || value.Inodes < 0 {
 		return fmt.Errorf("resource demand must be non-negative")
 	}
 	for name, amount := range value.Devices {
@@ -540,7 +562,6 @@ func validateMinimumDemand(value resourcegovernor.Resources) error {
 func raiseToMinimum(profile, minimum resourcegovernor.Resources) resourcegovernor.Resources {
 	result := profile.Clone()
 	result.Slots = max(result.Slots, minimum.Slots)
-	result.DockerContainers = max(result.DockerContainers, minimum.DockerContainers)
 	result.CPUMillicores = max(result.CPUMillicores, minimum.CPUMillicores)
 	result.MemoryBytes = max(result.MemoryBytes, minimum.MemoryBytes)
 	result.PIDs = max(result.PIDs, minimum.PIDs)
@@ -556,7 +577,7 @@ func raiseToMinimum(profile, minimum resourcegovernor.Resources) resourcegoverno
 }
 
 func resourcesFit(request, available resourcegovernor.Resources) bool {
-	if request.Slots > available.Slots || request.DockerContainers > available.DockerContainers ||
+	if request.Slots > available.Slots ||
 		request.CPUMillicores > available.CPUMillicores || request.MemoryBytes > available.MemoryBytes ||
 		request.PIDs > available.PIDs || request.EphemeralBytes > available.EphemeralBytes || request.Inodes > available.Inodes {
 		return false
@@ -573,9 +594,6 @@ func resourceDeficit(request, available resourcegovernor.Resources) resourcegove
 	result := resourcegovernor.Resources{Devices: make(map[string]int64)}
 	if request.Slots > available.Slots {
 		result.Slots = request.Slots - available.Slots
-	}
-	if request.DockerContainers > available.DockerContainers {
-		result.DockerContainers = request.DockerContainers - available.DockerContainers
 	}
 	if request.CPUMillicores > available.CPUMillicores {
 		result.CPUMillicores = request.CPUMillicores - available.CPUMillicores
@@ -601,7 +619,7 @@ func resourceDeficit(request, available resourcegovernor.Resources) resourcegove
 }
 
 func consumesDeficit(request, deficit resourcegovernor.Resources) bool {
-	if (deficit.Slots > 0 && request.Slots > 0) || (deficit.DockerContainers > 0 && request.DockerContainers > 0) ||
+	if (deficit.Slots > 0 && request.Slots > 0) ||
 		(deficit.CPUMillicores > 0 && request.CPUMillicores > 0) || (deficit.MemoryBytes > 0 && request.MemoryBytes > 0) ||
 		(deficit.PIDs > 0 && request.PIDs > 0) || (deficit.EphemeralBytes > 0 && request.EphemeralBytes > 0) ||
 		(deficit.Inodes > 0 && request.Inodes > 0) {
@@ -681,14 +699,13 @@ func (controller *Controller) observeUsage(used resourcegovernor.Resources) {
 		return
 	}
 	controller.metrics.ObserveResourceSnapshot(metrics.ResourceObservationSnapshot{
-		Slots:            metrics.ResourceUsage{InUse: used.Slots, Capacity: controller.usable.Slots},
-		DockerContainers: metrics.ResourceUsage{InUse: used.DockerContainers, Capacity: controller.usable.DockerContainers},
-		CPUMillicores:    metrics.ResourceUsage{InUse: used.CPUMillicores, Capacity: controller.usable.CPUMillicores},
-		MemoryBytes:      metrics.ResourceUsage{InUse: used.MemoryBytes, Capacity: controller.usable.MemoryBytes},
-		PIDs:             metrics.ResourceUsage{InUse: used.PIDs, Capacity: controller.usable.PIDs},
-		EphemeralBytes:   metrics.ResourceUsage{InUse: used.EphemeralBytes, Capacity: controller.usable.EphemeralBytes},
-		Inodes:           metrics.ResourceUsage{InUse: used.Inodes, Capacity: controller.usable.Inodes},
-		Devices:          metrics.ResourceUsage{InUse: totalDevices(used.Devices), Capacity: totalDevices(controller.usable.Devices)},
+		Slots:          metrics.ResourceUsage{InUse: used.Slots, Capacity: controller.usable.Slots},
+		CPUMillicores:  metrics.ResourceUsage{InUse: used.CPUMillicores, Capacity: controller.usable.CPUMillicores},
+		MemoryBytes:    metrics.ResourceUsage{InUse: used.MemoryBytes, Capacity: controller.usable.MemoryBytes},
+		PIDs:           metrics.ResourceUsage{InUse: used.PIDs, Capacity: controller.usable.PIDs},
+		EphemeralBytes: metrics.ResourceUsage{InUse: used.EphemeralBytes, Capacity: controller.usable.EphemeralBytes},
+		Inodes:         metrics.ResourceUsage{InUse: used.Inodes, Capacity: controller.usable.Inodes},
+		Devices:        metrics.ResourceUsage{InUse: totalDevices(used.Devices), Capacity: totalDevices(controller.usable.Devices)},
 	})
 }
 
@@ -728,7 +745,6 @@ func metricsWorkload(workload Workload) metrics.Workload {
 
 func add(target *resourcegovernor.Resources, resources resourcegovernor.Resources) {
 	target.Slots += resources.Slots
-	target.DockerContainers += resources.DockerContainers
 	target.CPUMillicores += resources.CPUMillicores
 	target.MemoryBytes += resources.MemoryBytes
 	target.PIDs += resources.PIDs
@@ -744,7 +760,6 @@ func add(target *resourcegovernor.Resources, resources resourcegovernor.Resource
 
 func subtract(target *resourcegovernor.Resources, resources resourcegovernor.Resources) {
 	target.Slots -= resources.Slots
-	target.DockerContainers -= resources.DockerContainers
 	target.CPUMillicores -= resources.CPUMillicores
 	target.MemoryBytes -= resources.MemoryBytes
 	target.PIDs -= resources.PIDs
@@ -753,4 +768,20 @@ func subtract(target *resourcegovernor.Resources, resources resourcegovernor.Res
 	for name, amount := range resources.Devices {
 		target.Devices[name] -= amount
 	}
+}
+
+// One retry timer belongs to the controller, regardless of waiter count.
+func (controller *Controller) schedulePressureRetryLocked() {
+	if controller.draining || controller.queue == nil || controller.queue.total == 0 || controller.pressureRetry != nil {
+		return
+	}
+	controller.pressureRetry = time.AfterFunc(250*time.Millisecond, func() {
+		controller.mu.Lock()
+		controller.pressureRetry = nil
+		events := controller.dispatchLocked(time.Now())
+		depths := controller.queueDepthsLocked()
+		used := controller.used.Clone()
+		controller.mu.Unlock()
+		controller.publish(events, depths, true, used, len(events) > 0)
+	})
 }

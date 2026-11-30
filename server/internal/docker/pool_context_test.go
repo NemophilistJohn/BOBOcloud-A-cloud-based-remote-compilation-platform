@@ -110,7 +110,6 @@ func (policy testPoolPolicy) FilterCommand(command string) string { return comma
 func newCacheV2AcquireTestPool(image string, policy testPoolPolicy) *Pool {
 	return &Pool{
 		imageLocal:            map[string]bool{image: true},
-		maxTotal:              2,
 		sec:                   policy,
 		userActiveContainers:  make(map[string]int),
 		userPendingContainers: make(map[string]int),

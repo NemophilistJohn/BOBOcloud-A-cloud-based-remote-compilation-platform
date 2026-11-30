@@ -487,9 +487,6 @@ func (m *Manager) Start(ctx SessionContext) (*Session, error) {
 	if resourceLease == nil && m.opts.ResourceController != nil {
 		admissionStarted := time.Now()
 		minimum := resourcegovernor.Resources{}
-		if useDocker {
-			minimum.DockerContainers = 1
-		}
 		resourceLease, err = m.opts.ResourceController.TryAcquireWithDemand(resourcecontrol.WorkloadLSP, ctx.UserID, id, minimum)
 		m.observeStage("lsp.resource.admission", admissionStarted)
 		if err != nil {
