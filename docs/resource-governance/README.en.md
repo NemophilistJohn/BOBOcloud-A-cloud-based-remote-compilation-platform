@@ -31,11 +31,11 @@ In the same 2-core, approximately 4 GiB test environment:
 | Three LSP + one Python run | 0/3 | 3/3 | Queue timeouts removed in this sample |
 | Four concurrent C++ runs | 12/12, 10.38 s median | 12/12, 7.53 s | 27.5% lower successful-run median |
 | One C++ run | 3/3, 5.55 s median | 3/3, 3.99 s | 28.1% lower successful-run median |
-| Two LSP + two Python with 128 MB expected reservation | not available | 6/6, 5.09 s median | Explicit smaller admission demand completed |
+| 1 GiB node, two LSP + two Python with 128 MB expected reservation | not available | 6/6, 5.09 s median | Explicit smaller admission demand completed |
 
 The comparison used three repetitions per scenario and is evidence for this host and workload shape, not a hardware-normalized benchmark. The 1 GiB memory case still timed out when it retained the old 384 MiB expected reservation. Lowering the expected reservation to 128 MB changed admission, which demonstrates why a truthful workload profile matters.
 
-The independent 3.2.1 reverse-correction run used 63 fresh Docker cgroups. It completed 62 runs and intentionally forced one OOM. The learned hard reservation moved from 512 MiB to about 129.4 MiB after stable 90.46 MB peaks, persisted across a service restart, and immediately rebounded to 512 MiB after the intentional 400 MiB OOM. The successful retry reached a 426.6 MiB peak under the restored ceiling. These numbers demonstrate recovery behavior and lower idle reservations, not a guarantee against arbitrary bursts.
+The independent 3.2.1 reverse-correction run used 63 fresh Docker cgroups. It completed 62 runs and intentionally forced one OOM. The learned hard reservation moved from 512 MiB to about 129.4 MiB after stable 90.46 MB peaks, persisted across a service restart, and immediately rebounded to 512 MiB after the intentional 400 MiB OOM. The successful retry reached a 406.8 MiB peak under the restored ceiling. These numbers demonstrate recovery behavior and lower idle reservations, not a guarantee against arbitrary bursts.
 
 ![BOBOCLOUD resource governance evidence](resource-governance-en.png)
 

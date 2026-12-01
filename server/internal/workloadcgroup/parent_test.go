@@ -22,7 +22,10 @@ func TestUnconfiguredIsStaticAndRejectsLeaf(t *testing.T) {
 	}
 }
 func TestVerifyLeafEnforcesLocationAndUnchangedKernelBudget(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("memory"), 0600)
 	leaf := filepath.Join(root, "docker-job")
 	if err := os.Mkdir(leaf, 0700); err != nil {
@@ -55,7 +58,10 @@ func TestVerifyLeafEnforcesLocationAndUnchangedKernelBudget(t *testing.T) {
 	}
 }
 func TestChargedLeafCreditsCappedResidentOnlyUntilUnregistered(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("memory"), 0600)
 	leaf := filepath.Join(root, "charged")
 	os.Mkdir(leaf, 0700)
