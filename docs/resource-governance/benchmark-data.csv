@@ -1,0 +1,12 @@
+comparison,server_version,scenario,operation,success,attempts,median_ms,notes
+baseline,3.0.2,one_cpp,run,3,3,5547.8,legacy resource admission
+governance,3.2.0,one_cpp,run,3,3,3987.9,shared CPU and admission update
+baseline,3.0.2,four_lsp_four_python,run,0,12,,resource queue timeout
+governance,3.2.0,four_lsp_four_python,run,12,12,7449.9,shared CPU and admission update
+baseline,3.0.2,four_cpp,run,12,12,10377.2,legacy resource admission
+governance,3.2.0,four_cpp,run,12,12,7525.7,shared CPU and admission update
+baseline,3.0.2,three_lsp_one_python,run,0,3,,resource queue timeout
+governance,3.2.0,three_lsp_one_python,run,3,3,2532.8,shared CPU and admission update
+baseline,3.0.2,two_lsp_two_python_384mb,run,0,6,,original 1 GiB reservation
+governance,3.2.0,two_lsp_two_python_384mb,run,0,6,,original 1 GiB reservation
+governance,3.2.0,two_lsp_two_python_128mb,run,6,6,5085.6,explicit lower reservation

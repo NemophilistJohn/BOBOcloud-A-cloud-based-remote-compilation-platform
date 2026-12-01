@@ -1,0 +1,26 @@
+version,constraint,scenario,operation,success,attempts,success_median_ms,success_first_stdout_median_ms,failed_median_ms,errors
+3.0.2,slots,0LSP+1cpp,run,3,3,5547.8,4214.1,,{}
+3.0.2,slots,4LSP+4python,warm_completion,12,12,46.8,,,{}
+3.0.2,slots,4LSP+4python,run,0,12,,,8467.3,{'resource admission queue_timeout: context deadline exceeded': 12}
+3.0.2,slots,4LSP+4python,lsp,12,12,8268.7,,,{}
+3.0.2,slots,0LSP+4cpp,run,12,12,10377.2,5948.4,,{}
+3.0.2,cpu,3LSP+1python,warm_completion,9,9,46.6,,,{}
+3.0.2,cpu,3LSP+1python,run,0,3,,,8259.7,{'resource admission queue_timeout: context deadline exceeded': 3}
+3.0.2,cpu,3LSP+1python,lsp,9,9,4215.2,,,{}
+3.0.2,memory,2LSP+2python,warm_completion,6,6,39.8,,,{}
+3.0.2,memory,2LSP+2python,run,0,6,,,8321.5,{'resource admission queue_timeout: context deadline exceeded': 6}
+3.0.2,memory,2LSP+2python,lsp,6,6,7315.6,,,{}
+3.2.0,slots,0LSP+1cpp,run,3,3,3987.9,3409.0,,{}
+3.2.0,slots,4LSP+4python,warm_completion,12,12,48.1,,,{}
+3.2.0,slots,4LSP+4python,run,12,12,7449.9,4337.9,,{}
+3.2.0,slots,4LSP+4python,lsp,12,12,6958.1,,,{}
+3.2.0,slots,0LSP+4cpp,run,12,12,7525.7,3968.6,,{}
+3.2.0,cpu,3LSP+1python,warm_completion,9,9,47.2,,,{}
+3.2.0,cpu,3LSP+1python,run,3,3,2532.8,1950.8,,{}
+3.2.0,cpu,3LSP+1python,lsp,9,9,3671.0,,,{}
+3.2.0,memory,2LSP+2python,warm_completion,6,6,41.7,,,{}
+3.2.0,memory,2LSP+2python,run,0,6,,,8202.2,{'resource admission queue_timeout: context deadline exceeded': 6}
+3.2.0,memory,2LSP+2python,lsp,6,6,7124.2,,,{}
+3.2.0,memory128,2LSP+2python,warm_completion,6,6,42.5,,,{}
+3.2.0,memory128,2LSP+2python,run,6,6,5085.6,3953.9,,{}
+3.2.0,memory128,2LSP+2python,lsp,6,6,7005.0,,,{}

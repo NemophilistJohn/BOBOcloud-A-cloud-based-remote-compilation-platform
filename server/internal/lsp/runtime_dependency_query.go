@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bobocloud-server/internal/dockerstart"
+	"bobocloud-server/internal/workloadcgroup"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -113,6 +114,7 @@ func runtimeDependencyProbeArguments(name, imageID, language, module string) ([]
 		"--label", "bobocloud.lsp.probe=true", "--network", "none", "--read-only",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "32",
 		"--memory", "128m", "--memory-swap", "128m", "--cpus", "0.5", "-w", "/"}
+	args = append(args, workloadcgroup.DockerArgs()...)
 	switch normalizeLanguage(language) {
 	case "python":
 		args = append(args, "--entrypoint", "python3", imageID, "-I", "-S", "-c", runtimePythonDependencyProbe, module)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bobocloud-server/internal/workloadcgroup"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -30,6 +31,7 @@ import (
 	"bobocloud-server/internal/lifecycle"
 	customlog "bobocloud-server/internal/log"
 	"bobocloud-server/internal/lsp"
+	"bobocloud-server/internal/memoryhistory"
 	"bobocloud-server/internal/metrics"
 	"bobocloud-server/internal/model"
 	"bobocloud-server/internal/nodetoolchain"
@@ -52,7 +54,7 @@ import (
 )
 
 // ServerVersion 服务端版本号（serverInfo/whoami 返回，客户端用于兼容性判断）
-const ServerVersion = "3.2.0"
+const ServerVersion = "3.2.1"
 
 type dependencyRecoverySteps struct {
 	cleanupManagedContainers func(context.Context) error
@@ -422,6 +424,7 @@ func main() {
 		return
 	}
 	if resourceController != nil {
+
 		node := resourceBuildInfo.Node
 		slog.Info("Resource governance initialized",
 			"mode", resourceBuildInfo.Mode,
@@ -507,6 +510,39 @@ func main() {
 		slog.Error("Cannot safely recover personal dependency transactions", "error", err)
 		shutdownStartupAndExit(err)
 		return
+	}
+
+	if resourceController != nil && cfg.ResourceGovernance.AdaptiveMemoryEnabled {
+		budget := resourceBuildInfo.Node.Capacity.MemoryBytes - resourceBuildInfo.Node.Reserve.MemoryBytes
+		if parentErr := workloadcgroup.Configure(serverRuntime.Context(), cfg.ResourceGovernance.WorkloadCgroupParent, budget); parentErr != nil {
+			slog.Warn("Adaptive memory disabled; retaining static hard reservations", "error", parentErr)
+		} else {
+			resourceController.SetMemoryAvailability(workloadcgroup.AvailableMemory, resourceBuildInfo.Node.Reserve.MemoryBytes)
+			history, openErr := memoryhistory.Open(filepath.Join(cfg.DataDir, "db", "memory-history.json"), memoryhistory.Options{})
+			if openErr != nil {
+				slog.Warn("Memory prediction history unavailable, using in-memory observations", "error", openErr)
+				history, _ = memoryhistory.Open("", memoryhistory.Options{})
+			}
+			resourceController.SetMemoryPredictor(history)
+			stopPressure, psiErr := workloadcgroup.WatchPressure(serverRuntime.Context(), workloadcgroup.PressureOptions{
+				MinimumPhysicalBytes: resourceBuildInfo.Node.Reserve.MemoryBytes, PhysicalAvailable: hostresource.AvailableMemory,
+			}, resourceController.SetMemoryPressure)
+			if psiErr != nil {
+				slog.Warn("Workload memory pressure notifications unavailable", "error", psiErr)
+			} else if hookErr := serverRuntime.RegisterStopHook(serverruntime.PhaseServices, "memory-pressure", func(context.Context) error { stopPressure(); return nil }); hookErr != nil {
+				stopPressure()
+				_ = history.Close()
+				shutdownStartupAndExit(hookErr)
+				return
+			}
+			if err := serverRuntime.RegisterStopHook(serverruntime.PhaseStorage, "memory-history", func(context.Context) error {
+				return history.Close()
+			}); err != nil {
+				_ = history.Close()
+				shutdownStartupAndExit(err)
+				return
+			}
+		}
 	}
 
 	slog.Info("Docker pool initialized",

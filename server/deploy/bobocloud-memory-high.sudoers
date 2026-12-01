@@ -1,0 +1,3 @@
+# Opt-in: install as /etc/sudoers.d/bobocloud-memory-high (root:root, 0440).
+# The root-owned fixed-path helper validates container ID, PID and exact parent.
+bobocloud ALL=(root) NOPASSWD: /usr/local/libexec/bobocloud-delegate-memory-high *

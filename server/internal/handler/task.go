@@ -54,13 +54,18 @@ func (h *WSHandler) runProjectTask(ctx context.Context, runID string, sess *mode
 	resourceLease, resourceErr := acquireHandlerRuntimeResource(
 		ctx, h.Resources, resourcecontrol.WorkloadTask, sess.UserID, runSessionResourceScope(sess), runID,
 		runtimeDef.RuntimeID, runtimeDef.Language, runtimeDef.DockerImage,
+		adaptiveMemoryAdmission(h.Config, true, h.Config.DockerMemoryLimit, sess, runtimeDef.RuntimeID, runtimeDef.Language, runtimeDef.DockerImage),
 	)
 	if resourceErr != nil {
 		failRunAdmission(output, resourceErr)
 		runResult = &model.RunResult{ReturnCode: 1, Stderr: resourceErr.Error()}
 		return
 	}
+	defer func() {
+		resourceLease.SetMemorySuccess(runResult != nil && runResult.Success && runResult.ReturnCode == 0 && ctx.Err() == nil)
+	}()
 	cleanupGate.Add(func() { releaseHandlerResource(resourceLease) })
+	ctx = resourcecontrol.WithMemoryLease(ctx, resourceLease)
 	output.WriteStatus("setup", "Task accepted; resolving cloud workspace")
 	output.WriteStatus("setup", fmt.Sprintf("Using Docker runtime: %s (%s)", runtimeDef.DisplayName, runtimeDef.DockerImage))
 	if h.Lifecycle != nil && sess.UserID != "" {

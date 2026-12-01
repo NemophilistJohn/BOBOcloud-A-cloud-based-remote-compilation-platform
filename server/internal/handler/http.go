@@ -697,6 +697,8 @@ func (h *HTTPHandler) handleRun(w http.ResponseWriter, r *http.Request, req *mod
 
 	// Windows 客户端会发来反斜杠分隔的相对路径（如 src\main.c），
 	// 服务端一律按 slash 相对路径处理（safePath / 插件规划都基于此约定）。
+	var memoryHintBytes int64
+	var memorySourceFingerprint string
 	if !taskMode {
 		req.FilePath = strings.ReplaceAll(req.FilePath, "\\", "/")
 	}
@@ -775,6 +777,7 @@ func (h *HTTPHandler) handleRun(w http.ResponseWriter, r *http.Request, req *mod
 			})
 			return
 		}
+		memoryHintBytes, memorySourceFingerprint = sourceMemoryHint(entry)
 		_ = entry.Close()
 	}
 
@@ -824,21 +827,23 @@ func (h *HTTPHandler) handleRun(w http.ResponseWriter, r *http.Request, req *mod
 		return
 	}
 	if _, createErr := h.Sessions.Create(&model.RunSession{
-		RunID:         runID,
-		Token:         token,
-		FolderName:    req.FolderName,
-		FolderKey:     req.FolderKey,
-		FilePath:      req.FilePath,
-		Runtime:       req.Runtime,
-		SetupCommands: req.SetupCommands,
-		CompileArgs:   req.CompileArgs,
-		RunArgs:       req.RunArgs,
-		BuildTarget:   req.BuildTarget,
-		Task:          req.Task,
-		UserID:        userID,
-		TeamID:        req.TeamID,
-		ProjectID:     req.ProjectID,
-		Branch:        req.Branch,
+		RunID:                   runID,
+		Token:                   token,
+		FolderName:              req.FolderName,
+		FolderKey:               req.FolderKey,
+		FilePath:                req.FilePath,
+		Runtime:                 req.Runtime,
+		SetupCommands:           req.SetupCommands,
+		CompileArgs:             req.CompileArgs,
+		RunArgs:                 req.RunArgs,
+		BuildTarget:             req.BuildTarget,
+		MemoryHintBytes:         memoryHintBytes,
+		MemorySourceFingerprint: memorySourceFingerprint,
+		Task:                    req.Task,
+		UserID:                  userID,
+		TeamID:                  req.TeamID,
+		ProjectID:               req.ProjectID,
+		Branch:                  req.Branch,
 	}); createErr != nil {
 		runSessionLifecycleMu.Unlock()
 		slog.Error("Failed to persist run session", "user_id", userID, "run_id", runID, "error", createErr)

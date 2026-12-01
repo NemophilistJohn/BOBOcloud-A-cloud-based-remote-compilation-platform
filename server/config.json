@@ -87,6 +87,7 @@
 
   "_section_resource_governance": "────────── 统一资源治理 ──────────",
   "resource_governance": {
+    "adaptive_memory_enabled": true,
     "mode": "auto",
     "slot_capacity": 0,
     "cpu_capacity_millicores": 0,

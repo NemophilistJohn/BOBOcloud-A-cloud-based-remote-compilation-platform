@@ -261,24 +261,26 @@ type WSMessage struct {
 
 // RunSession 存储一次代码运行请求的元数据
 type RunSession struct {
-	RunID         string         `json:"run_id"`
-	RealtimeEpoch string         `json:"realtime_epoch,omitempty"`
-	Token         string         `json:"token"`
-	FolderName    string         `json:"folder_name"`
-	FolderKey     string         `json:"folder_key,omitempty"` // 路径哈希，避免同名项目冲突
-	FilePath      string         `json:"file_path"`
-	Runtime       string         `json:"runtime"`
-	Task          *TaskExecution `json:"task,omitempty"`
-	SetupCommands []string       `json:"setup_commands,omitempty"`
-	CompileArgs   []string       `json:"compile_args,omitempty"`
-	RunArgs       []string       `json:"run_args,omitempty"`
-	BuildTarget   string         `json:"build_target,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
-	Started       bool           `json:"started"`
-	UserID        string         `json:"user_id"`
-	TeamID        string         `json:"team_id,omitempty"`
-	ProjectID     string         `json:"project_id,omitempty"`
-	Branch        string         `json:"branch,omitempty"`
+	RunID                   string         `json:"run_id"`
+	RealtimeEpoch           string         `json:"realtime_epoch,omitempty"`
+	Token                   string         `json:"token"`
+	FolderName              string         `json:"folder_name"`
+	FolderKey               string         `json:"folder_key,omitempty"` // 路径哈希，避免同名项目冲突
+	FilePath                string         `json:"file_path"`
+	Runtime                 string         `json:"runtime"`
+	Task                    *TaskExecution `json:"task,omitempty"`
+	SetupCommands           []string       `json:"setup_commands,omitempty"`
+	CompileArgs             []string       `json:"compile_args,omitempty"`
+	RunArgs                 []string       `json:"run_args,omitempty"`
+	BuildTarget             string         `json:"build_target,omitempty"`
+	MemoryHintBytes         int64          `json:"memory_hint_bytes,omitempty"`
+	MemorySourceFingerprint string         `json:"memory_source_fingerprint,omitempty"`
+	CreatedAt               time.Time      `json:"created_at"`
+	Started                 bool           `json:"started"`
+	UserID                  string         `json:"user_id"`
+	TeamID                  string         `json:"team_id,omitempty"`
+	ProjectID               string         `json:"project_id,omitempty"`
+	Branch                  string         `json:"branch,omitempty"`
 }
 
 // RunRecord 存储一次已完成的代码运行记录（用于历史查询）

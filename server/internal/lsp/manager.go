@@ -165,6 +165,10 @@ func (s *Session) releaseResources() {
 			s.storeRelease()
 		}
 		if s.resourceLease != nil {
+			// LSP teardown currently kills/removes the analyzer and does not
+			// establish a clean exit plus completed meaningful analysis. Keep
+			// successful-sample learning withheld; observed pressure/OOM still
+			// reaches the predictor independently through the memory monitor.
 			s.resourceLease.Release()
 		}
 		if s.resourcesDone != nil {
@@ -533,6 +537,9 @@ func (m *Manager) Start(ctx SessionContext) (*Session, error) {
 		processParent = m.ctx
 	}
 	processCtx, processCancel := context.WithCancel(processParent)
+	if resourceLease != nil {
+		processCtx = resourcecontrol.WithMemoryLease(processCtx, resourceLease)
+	}
 	stopManagerCancellation := context.AfterFunc(m.ctx, processCancel)
 	cancel := func() {
 		stopManagerCancellation()

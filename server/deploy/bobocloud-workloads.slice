@@ -1,0 +1,10 @@
+[Unit]
+Description=BOBOCLOUD dedicated Docker workload memory budget
+Before=bobocloud.service
+
+[Slice]
+MemoryAccounting=true
+# Administrator MUST replace this example with the usable governance memory
+# capacity (capacity minus configured reserve); bootstrap checks exact bytes.
+MemoryMax=1073741824
+MemorySwapMax=0

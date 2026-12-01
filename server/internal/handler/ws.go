@@ -501,13 +501,21 @@ func (h *WSHandler) runCodeTask(ctx context.Context, runID string, sess *model.R
 	resourceLease, resourceErr := acquireHandlerRuntimeResource(
 		ctx, h.Resources, resourcecontrol.WorkloadRun, sess.UserID, runSessionResourceScope(sess), runID,
 		admissionRuntimeID, plugin.Language(), admissionRuntimeImage,
+		adaptiveMemoryAdmission(h.Config, useDocker, h.Config.DockerMemoryLimit, sess, admissionRuntimeID, plugin.Language(), admissionRuntimeImage),
 	)
 	if resourceErr != nil {
 		failRunAdmission(output, resourceErr)
 		runResult = &model.RunResult{ReturnCode: 1, Stderr: resourceErr.Error()}
 		return
 	}
+	buildResultHit := false
+	defer func() {
+		resourceLease.SetMemorySuccess(!buildResultHit && runResult != nil && runResult.Success && runResult.ReturnCode == 0 && ctx.Err() == nil)
+	}()
 	cleanupGate.Add(func() { releaseHandlerResource(resourceLease) })
+	if useDocker {
+		ctx = resourcecontrol.WithMemoryLease(ctx, resourceLease)
+	}
 	output.WriteStatus("setup", "Run accepted; resolving workspace")
 	if useDocker {
 		output.WriteStatus("setup", fmt.Sprintf("Using Docker runtime: %s (%s) [user=%s]",
@@ -828,7 +836,6 @@ func (h *WSHandler) runCodeTask(ctx context.Context, runID string, sess *model.R
 		}
 	}
 	buildResultFingerprint := ""
-	buildResultHit := false
 	if personalBuildLease != nil && h.Config.PersonalBuildResultReuse == config.PersonalBuildResultReuseCompileOnly && reusableCompilePlan(plan) {
 		buildResultFingerprint, err = executionBuildFingerprint(ctx, tempDir, personalBuildRuntimeFingerprint, personalBuildDependencyDigest, plan, projectFiles)
 		if err != nil {

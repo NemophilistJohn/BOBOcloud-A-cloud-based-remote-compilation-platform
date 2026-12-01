@@ -1,0 +1,19 @@
+#!/bin/sh
+# Administrator-installed root-owned helper; accepts only an immutable Docker ID.
+set -eu
+[ "$#" -eq 1 ] || exit 64
+case "$1" in *[!a-f0-9]*|'') exit 64 ;; esac
+[ "${#1}" -eq 64 ] || exit 64
+root=/sys/fs/cgroup/bobocloud.slice/bobocloud-workloads.slice
+[ -d "$root" ] && [ ! -L "$root" ] || exit 65
+# Caller cannot supply a path, UID, command, or budget.
+pid=$(/usr/bin/docker --host unix:///var/run/docker.sock inspect --format '{{.State.Pid}}' "$1")
+case "$pid" in *[!0-9]*|''|0) exit 65 ;; esac
+relative=$(/usr/bin/awk -F: '$1 == "0" {print $3}' "/proc/$pid/cgroup")
+case "$relative" in /bobocloud.slice/bobocloud-workloads.slice/docker-"$1".scope) ;; *) exit 65 ;; esac
+leaf="/sys/fs/cgroup$relative"
+[ -d "$leaf" ] && [ ! -L "$leaf" ] && [ ! -L "$leaf/memory.high" ] || exit 65
+[ "$(/usr/bin/stat -f -c %T "$leaf")" = cgroup2fs ] || exit 65
+# No ownership of memory.max, tasks, controllers, ancestors or sibling groups.
+/usr/bin/chown bobocloud:bobocloud "$leaf/memory.high"
+/usr/bin/chmod 0600 "$leaf/memory.high"

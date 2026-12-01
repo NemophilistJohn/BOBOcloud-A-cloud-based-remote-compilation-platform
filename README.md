@@ -2,11 +2,11 @@
 
 <p align="right"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
-BOBOCLOUD is a self-hosted cloud development workbench: an Electron desktop editor keeps the project on the developer's computer, while a Go service provides Linux execution, Docker runtimes, dependency environments, tasks, terminals, language intelligence, debugging, collaboration, and resource governance. The current source identifies the client as **3.1.0** and the server as **3.2.0**.
+BOBOCLOUD is a self-hosted cloud development workbench: an Electron desktop editor keeps the project on the developer's computer, while a Go service provides Linux execution, Docker runtimes, dependency environments, tasks, terminals, language intelligence, debugging, collaboration, and resource governance. The current source identifies the client as **3.1.0** and the server as **3.2.1**.
 
 **Keep your source locally. Bring the toolchain to the cloud.** Open a normal project folder, choose a server runtime, and run, inspect, debug, or extend it from one desktop workbench. You can use the local editor without a cloud account; a connected service supplies the remote capabilities.
 
-Documentation refreshed against the current source on **2026-11-26**. The English and [Chinese](README.zh-CN.md) editions follow the same structure. Plugin API: **1.12.0**. Available images, adapters, quotas, and optional plugins depend on your deployment.
+Documentation refreshed against the current source on **2026-12-01**. The English and [Chinese](README.zh-CN.md) editions follow the same structure. Plugin API: **1.12.0**. Available images, adapters, quotas, and optional plugins depend on your deployment.
 
 The editor is useful before a server is connected. You can open a folder, edit with Monaco, search, inspect Problems, and configure the workbench locally. Run, Debug, cloud terminals, project dependencies, teams, and server storage become available only after a compatible BOBOCLOUD service is selected.
 
@@ -71,6 +71,20 @@ Server settings added in 3.0:
 The credential JSON must be a regular, non-symlink file, owner-only or `root:bobocloud` `0640`; never commit it. Existing TLS identity certificates and keys are preserved. A previously plaintext standalone server automatically creates a ten-year self-signed root under `data/tls`. Self-signed installations use short-lived serving certificates that renew automatically under that same pinned identity; clients can return after years offline without receiving earlier renewals, while the root remains valid. Upgrade clients before enabling the new server behavior; older clients pin only the presented certificate. External CA certificates remain operator-managed, and identity replacement still requires a fresh trusted link. See [TLS renewal and upgrade notes](docs/tls-renewal.md).
 
 The short `INV-...` registration endpoints and anonymous `auth_mode=single` executable mode are retired. Existing multi-user accounts, passwords, projects and teams are preserved. Change an explicitly single-user installation to multi-user and migrate its workspaces before starting 3.x; the server refuses to silently reinterpret that data. Multi-user programmatic API keys remain separate from the retired anonymous mode. Enrollment writes a durable reservation before account/session changes; interrupted cross-store claims fail closed and may require a newly issued link, rather than replaying an uncertain transaction.
+
+## 3.2.0–3.2.1 — resource governance and adaptive memory
+
+The server no longer uses a global Docker-count ceiling as a proxy for host capacity. Docker start concurrency and per-image idle pools remain bounded, while one atomic resource lease accounts for memory, PIDs, temporary storage, inodes, devices, and slots through cleanup. CPU is recorded as shareable demand rather than an exclusive reservation, so idle containers do not consume the whole CPU ledger. Runnable processes still respect their Docker and process CPU ceilings.
+
+Admission is a bounded fair queue. Workload weights, owner/project fairness, project FIFO, fit-aware selection, cancellation, timeouts, and aging determine who runs next. The queue can delay work when memory, PIDs, storage, or another real capacity is unavailable. It does not reject a task merely because other containers exist.
+
+3.2.1 adds conservative cgroup v2 memory learning. A verified workload parent is required before `memory.high` and adaptive `memory.max` are used. Successful stable runs lower the soft line first and then reduce later hard reservations in bounded steps. A failed or unknown observation breaks confidence. A leaf OOM restores the configured ceiling and requires fresh successful runs before another reduction. Without the administrator-provisioned parent, the server fails closed to static limits. The deployed 3.2.1 server at `81.70.51.43` is currently in that static fallback because the parent slice has not been provisioned.
+
+The checked-in comparison is a real 3.0.2 versus 3.2.0 server A/B run. The repository does not contain a clean 3.1 server baseline, so the desktop's 3.1.0 number is not presented as a server version. On the same approximately 2-core, 4 GiB test node, four LSP plus four Python runs improved from **0/12** to **12/12**, three LSP plus one Python improved from **0/3** to **3/3**, and four concurrent C++ runs kept **12/12** success while the median fell from **10.38 s** to **7.53 s**. The independent 3.2.1 experiment completed **62/63** fresh cgroups, reduced a learned hard reservation from **512 MiB** to **129.4 MiB** after stable peaks, retained the value across restart, and restored **512 MiB** immediately after an intentional OOM.
+
+![BOBOCLOUD resource governance evidence](docs/resource-governance/resource-governance-en.png)
+
+The Chinese figure and the auditable summaries are in [resource governance evidence](docs/resource-governance/README.en.md). The complete local experiment archives remain outside Git because their request traces contain high-cardinality session and cgroup identifiers.
 
 
 ## Why BOBOCLOUD
@@ -529,6 +543,8 @@ Review configuration by behavior instead of copying one host's numbers:
 | Operations | log level/format, performance metric window, history retention, maintenance intervals. |
 
 `resource_governance.mode: "auto"` detects Go runtime/cgroup v1 or v2 and target-filesystem capacity, then reserves host headroom. Positive explicit capacity fields override individual detected dimensions. `fixed` requires an explicit capacity model; `off` is the reviewed legacy fallback.
+
+Docker runs, tasks and Docker-backed LSP can use a verified cgroup v2 workload parent. Each launch reserves its complete hard limit. Verified successful runs gradually probe the soft limit and only then reduce future hard reservations with peak headroom. A workload-local OOM restores the configured ceiling. Without parent configuration the server retains static limits. See the server deployment guide for delegation. History is limited to 1,024 hashed keys, 32 samples per key and seven days.
 
 The central queue covers run, task, terminal, package, LSP, DAP, and maintenance work. It is bounded globally and by workload, owner, and project; it combines workload weights with owner/project round-robin, project FIFO, fit-aware selection, no barging, cancellation, timeout, drain wakeup, and aging against starvation. Leases reserve memory, PIDs, storage, inodes, slots, and declared devices through cleanup. CPU demand is reported separately. Linux schedules runnable processes within their configured runtime CPU ceilings. Memory admission checks the atomic reservation ledger and live Linux memory headroom, including effective cgroup limits and a host reserve. An explicit workload memory_mb sets its expected reservation in decimal MB. A zero value uses the runtime limit. Docker memory suffixes use powers of 1024.
 

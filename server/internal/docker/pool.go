@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bobocloud-server/internal/workloadcgroup"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +18,9 @@ import (
 	"bobocloud-server/internal/containercleanup"
 	"bobocloud-server/internal/dockerstart"
 	"bobocloud-server/internal/metrics"
+	"bobocloud-server/internal/resourcecontrol"
 	"bobocloud-server/internal/resourceunit"
+	"bobocloud-server/internal/runtimememory"
 	"bobocloud-server/internal/runtimepolicy"
 	"bobocloud-server/internal/security"
 	"bobocloud-server/internal/session"
@@ -52,6 +55,7 @@ type shutdownAttempt struct {
 //	L2: 本地已有镜像 → 创建新容器
 //	L3: 从 Docker Hub 拉取镜像 → 创建容器
 type Pool struct {
+	memoryMonitors   map[string]func()
 	hotPool          map[hotPoolKey]chan string
 	imageLocal       map[string]bool
 	poolSize         int
@@ -944,7 +948,7 @@ func (dp *Pool) Acquire(ctx context.Context, image string, output session.Output
 			dp.metrics.ObserveSince("docker.acquire", started)
 		}
 	}()
-	return dp.acquireInternal(ctx, "", image, image, output, "", nil, nil)
+	return dp.acquireForUser(ctx, "", image, image, "", nil, nil, output)
 }
 
 // AcquireForUser 获取容器，同时检查用户配额。
@@ -1016,6 +1020,23 @@ func (dp *Pool) acquireForUser(ctx context.Context, userID, runtimeID, image, ca
 
 	id, err := dp.acquireInternal(ctx, userID, runtimeID, image, output, cacheKey, volumes, env)
 	if err == nil {
+		if lease := resourcecontrol.MemoryLeaseFromContext(ctx); lease != nil {
+			stop, monitorErr := runtimememory.StartChecked(id, lease, dp.runDockerCommand)
+			if monitorErr != nil {
+				dp.discardAcquiredContainer(ctx, id, userID)
+				return "", monitorErr
+			}
+			dp.mu.Lock()
+			if dp.memoryMonitors == nil {
+				dp.memoryMonitors = make(map[string]func())
+			}
+			dp.memoryMonitors[id] = stop
+			if dp.taintedContainers == nil {
+				dp.taintedContainers = make(map[string]bool)
+			}
+			dp.taintedContainers[id] = true
+			dp.mu.Unlock()
+		}
 		return dp.finishUserAcquisition(ctx, id, userID)
 	}
 
@@ -1077,7 +1098,7 @@ func (dp *Pool) acquireInternal(ctx context.Context, userID, runtimeID, image st
 	dp.mu.Unlock()
 
 	// L1: 热池命中（预创建的新容器，按用户隔离，已挂载 /persist 卷）
-	if cacheKey == "" {
+	if cacheKey == "" && resourcecontrol.MemoryLeaseFromContext(ctx) == nil {
 		if id := dp.tryHotPool(image, userID); id != "" {
 			if dp.metrics != nil {
 				dp.metrics.Cache("container.hot_pool", true)
@@ -1097,7 +1118,7 @@ func (dp *Pool) acquireInternal(ctx context.Context, userID, runtimeID, image st
 	}
 
 	// Phase 3 L2: 空闲复用池（仅复用同用户容器，防卷泄漏）
-	if id := dp.tryIdlePool(image, userID, cacheKey); id != "" {
+	if id := dp.tryAdaptiveIdlePool(ctx, image, userID, cacheKey); id != "" {
 		if dp.metrics != nil {
 			dp.metrics.Cache("container.idle_pool", true)
 		}
@@ -1275,6 +1296,10 @@ func (dp *Pool) pruneUnusedStalePersonalContextsLocked() {
 //  3. 若空闲池已满 → LRU 淘汰最旧的，当前容器入池
 //  4. 唤醒一个排队者，让其按自己的用户和镜像重新获取
 func (dp *Pool) releaseInternal(containerID, userID string, onSafe func()) {
+	if dp.stopMemoryMonitor(containerID) {
+		dp.DiscardForUserRetained(containerID, userID, onSafe)
+		return
+	}
 	dp.mu.Lock()
 	owner, known := dp.containerUser[containerID]
 	tainted := dp.taintedContainers[containerID]
@@ -2301,6 +2326,12 @@ func (dp *Pool) createContainer(ctx context.Context, runtimeID, image string, ex
 	// 编译型语言（Rust/Java）内存消耗大，按运行时策略覆写为更高限制
 	// 防止 cargo build / mvn compile 被 OOM kill（退出码 137）
 	memLimit = memoryLimitForRuntime(runtimeID, image, memLimit)
+	if lease := resourcecontrol.MemoryLeaseFromContext(ctx); lease != nil {
+		if lease.InitialMemoryBytes() <= 0 {
+			return "", fmt.Errorf("invalid lease memory limit")
+		}
+		memLimit = strconv.FormatInt(lease.InitialMemoryBytes(), 10)
+	}
 	cpuLimit := dp.cpuLimit
 	if cpuLimit == "" {
 		cpuLimit = "1.0"
@@ -2313,6 +2344,12 @@ func (dp *Pool) createContainer(ctx context.Context, runtimeID, image string, ex
 		"-w", "/workspace",
 		"-m", memLimit,
 		"--cpus", cpuLimit,
+	}
+
+	args = append(args, workloadcgroup.DockerArgs()...)
+
+	if resourcecontrol.MemoryLeaseFromContext(ctx) != nil && !dp.hardening {
+		args = append(args, "--memory-swap", memLimit)
 	}
 
 	// ── 安全加固（G1）──
@@ -2597,6 +2634,7 @@ func (dp *Pool) destroyContainer(containerID string) error {
 }
 
 func (dp *Pool) destroyContainerContext(ctx context.Context, containerID string) error {
+	dp.stopMemoryMonitor(containerID)
 	if containerID == "" {
 		return nil
 	}
@@ -2854,4 +2892,24 @@ func (dp *Pool) detachPooledContainerLocked(id string) string {
 		}
 	}
 	return ""
+}
+
+func (dp *Pool) tryAdaptiveIdlePool(ctx context.Context, image, userID, cacheKey string) string {
+	if resourcecontrol.MemoryLeaseFromContext(ctx) != nil {
+		return ""
+	}
+	return dp.tryIdlePool(image, userID, cacheKey)
+}
+func (dp *Pool) stopMemoryMonitor(id string) bool {
+	dp.mu.Lock()
+	stop := dp.memoryMonitors[id]
+	dp.mu.Unlock()
+	if stop != nil {
+		stop()
+		dp.mu.Lock()
+		delete(dp.memoryMonitors, id)
+		dp.mu.Unlock()
+		return true
+	}
+	return false
 }

@@ -29,6 +29,7 @@ func (dp *Pool) DiscardForUserRetained(containerID, userID string, onRemoved fun
 }
 
 func (dp *Pool) discardForUser(containerID, userID string, onRemoved func()) {
+	dp.stopMemoryMonitor(containerID)
 	if containerID == "" {
 		if onRemoved != nil {
 			onRemoved()

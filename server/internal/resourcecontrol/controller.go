@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"bobocloud-server/internal/memoryhistory"
 	"bobocloud-server/internal/metrics"
 	"bobocloud-server/internal/resourcegovernor"
 )
@@ -59,15 +60,20 @@ type Controller struct {
 	memoryProbeValue   int64
 	memoryProbeKnown   bool
 	pressureRetry      *time.Timer
+	memoryPressure     bool
+	memoryPredictor    MemoryPredictor
 }
 
 type Lease struct {
-	controller *Controller
-	inner      *resourcegovernor.Lease
-	workload   Workload
-	resources  resourcegovernor.Resources
-	wait       time.Duration
-	once       sync.Once
+	controller  *Controller
+	inner       *resourcegovernor.Lease
+	workload    Workload
+	resources   resourcegovernor.Resources
+	wait        time.Duration
+	once        sync.Once
+	admission   Admission
+	memoryMu    sync.Mutex
+	observation memoryhistory.Observation
 }
 
 type QueueSnapshot struct {
@@ -203,10 +209,11 @@ func (controller *Controller) TryAcquireAdmission(admission Admission) (*Lease, 
 		controller.observeAdmission(admission.Workload, metrics.AdmissionRejected, admissionReason(err), time.Since(started))
 		return nil, err
 	}
+
 	add(&controller.used, resources)
 	used := controller.used.Clone()
+	lease := controller.newLeaseLocked(inner, admission, resources)
 	controller.mu.Unlock()
-	lease := &Lease{controller: controller, inner: inner, workload: admission.Workload, resources: resources}
 	controller.observeUsage(used)
 	controller.observeAdmission(admission.Workload, metrics.AdmissionAccepted, metrics.AdmissionReasonNone, time.Since(started))
 	return lease, nil
@@ -248,10 +255,11 @@ func (controller *Controller) Acquire(ctx context.Context, admission Admission) 
 	if controller.queue.total == 0 {
 		inner, acquireErr := controller.tryAcquireLocked(admission, resources)
 		if acquireErr == nil {
+
 			add(&controller.used, resources)
 			used := controller.used.Clone()
+			lease := controller.newLeaseLocked(inner, admission, resources)
 			controller.mu.Unlock()
-			lease := &Lease{controller: controller, inner: inner, workload: admission.Workload, resources: resources}
 			controller.observeUsage(used)
 			controller.observeAdmission(admission.Workload, metrics.AdmissionAccepted, metrics.AdmissionReasonNone, time.Since(started))
 			return lease, nil
@@ -263,6 +271,7 @@ func (controller *Controller) Acquire(ctx context.Context, admission Admission) 
 		}
 	}
 	fitResources := resources.Clone()
+
 	if controller.sharedCPU {
 		fitResources.CPUMillicores = 0
 	}
@@ -330,8 +339,24 @@ func (controller *Controller) prepareAdmission(admission Admission) (Admission, 
 	if err := validateMinimumDemand(admission.Minimum); err != nil {
 		return admission, resourcegovernor.Resources{}, err
 	}
+	if admission.MemoryCeilingBytes < 0 || admission.MemoryMinimumBytes < 0 || (admission.MemoryCeilingBytes > 0 && max(admission.MemoryMinimumBytes, admission.Minimum.MemoryBytes) > admission.MemoryCeilingBytes) {
+		return admission, resourcegovernor.Resources{}, fmt.Errorf("invalid adaptive memory bounds")
+	}
 	admission = normalizeAdmission(admission)
-	return admission, raiseToMinimum(controller.profiles[admission.Workload], admission.Minimum), nil
+	resources := raiseToMinimum(controller.profiles[admission.Workload], admission.Minimum)
+	if ceiling := admission.MemoryCeilingBytes; ceiling > 0 {
+		floor := max(admission.MemoryMinimumBytes, admission.Minimum.MemoryBytes, 1)
+		resources.MemoryBytes = ceiling
+		controller.mu.Lock()
+		predictor := controller.memoryPredictor
+		controller.mu.Unlock()
+		if predictor != nil {
+			high, hard := predictor.Limits(admission.MemoryKey, admission.MemoryClass, floor, ceiling)
+			resources.MemoryBytes = pageGrant(min(ceiling, max(floor, hard)), ceiling)
+			admission.memoryHigh = pageGrant(min(resources.MemoryBytes, max(floor, high)), resources.MemoryBytes)
+		}
+	}
+	return admission, resources, nil
 }
 
 func governorRequest(admission Admission, resources resourcegovernor.Resources) resourcegovernor.Request {
@@ -436,11 +461,10 @@ func (controller *Controller) tryCandidateLocked(candidate queueCandidate, now t
 		inner.Release()
 		return false, false, nil
 	}
+
 	add(&controller.used, item.resources)
-	lease := &Lease{
-		controller: controller, inner: inner, workload: item.admission.Workload,
-		resources: item.resources, wait: now.Sub(item.enqueuedAt),
-	}
+	lease := controller.newLeaseLocked(inner, item.admission, item.resources)
+	lease.wait = now.Sub(item.enqueuedAt)
 	item.state = queuedGranted
 	item.result <- queuedResult{lease: lease}
 	return true, false, &admissionObservation{
@@ -508,12 +532,14 @@ func (lease *Lease) Release() bool {
 	}
 	released := false
 	lease.once.Do(func() {
+		lease.recordMemory()
+		controller := lease.controller
+		controller.mu.Lock()
 		if !lease.inner.Release() {
+			controller.mu.Unlock()
 			return
 		}
 		released = true
-		controller := lease.controller
-		controller.mu.Lock()
 		subtract(&controller.used, lease.resources)
 		events := controller.dispatchLocked(time.Now())
 		depths := controller.queueDepthsLocked()
@@ -775,7 +801,7 @@ func (controller *Controller) schedulePressureRetryLocked() {
 	if controller.draining || controller.queue == nil || controller.queue.total == 0 || controller.pressureRetry != nil {
 		return
 	}
-	controller.pressureRetry = time.AfterFunc(250*time.Millisecond, func() {
+	controller.pressureRetry = time.AfterFunc(time.Second/2, func() {
 		controller.mu.Lock()
 		controller.pressureRetry = nil
 		events := controller.dispatchLocked(time.Now())

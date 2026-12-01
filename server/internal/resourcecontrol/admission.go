@@ -16,11 +16,16 @@ const maxQueueIdentityBytes = 256
 // Admission describes one scheduling unit. ScopeID is a stable project or
 // workspace identity; WorkloadID identifies the individual operation.
 type Admission struct {
-	Workload   Workload
-	OwnerID    string
-	ScopeID    string
-	WorkloadID string
-	Minimum    resourcegovernor.Resources
+	Workload           Workload
+	OwnerID            string
+	ScopeID            string
+	WorkloadID         string
+	Minimum            resourcegovernor.Resources
+	MemoryCeilingBytes int64
+	MemoryMinimumBytes int64
+	MemoryKey          string
+	MemoryClass        string
+	memoryHigh         int64
 }
 
 type QueueWorkloadPolicy struct {

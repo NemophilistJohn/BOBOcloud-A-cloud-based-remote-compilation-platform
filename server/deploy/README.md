@@ -161,3 +161,55 @@ Linux/amd64 二进制、检查 ELF 头和 SHA-256；该目录不保留二进制�
 生产 TLS 发布必须指定服务器上的 CA 文件和证书覆盖的主机名，
 例如 `-Transport https -ProbeHost cloud.example.com -RemoteCAFile
 /etc/bobocloud/tls/ca.pem`；脚本不会使用 `curl -k`。
+
+
+### Opt-in dedicated workload memory budget (3.2.1)
+
+Adaptive memory is disabled unless `resource_governance.workload_cgroup_parent`
+is a verified cgroup v2 parent. Existing installations retain static hard limits.
+The service stays `User=bobocloud`; do not grant it root or cgroup-wide ownership.
+After restart, stale Docker/LSP/DAP containers and mounts are cleaned before this
+parent is enabled and before readiness. Docker systemd driver requires a `.slice`;
+cgroupfs uses the verified absolute path relative to `/sys/fs/cgroup`.
+
+For systemd Docker, an administrator may install `bobocloud-workloads.slice`, set
+`MemoryMax` to the exact usable governance capacity in bytes (capacity minus
+reserve), and start the slice. `MemorySwapMax=0` and `memory` subtree controller
+are required. On systemd, an idle slice may have an empty `cgroup.subtree_control`; Docker/systemd enables memory when starting a scope. Bootstrap checks available `cgroup.controllers`, while each live leaf requires the enabled memory subtree. For cgroupfs, enable `+memory` as administrator before startup. Set the config parent to `/sys/fs/cgroup/bobocloud.slice/bobocloud-workloads.slice`.
+Bootstrap verifies the actual kernel limit and Docker driver; it does not change
+limits or escalate privileges. All managed Docker launch paths receive
+`--cgroup-parent`; telemetry additionally checks the actual leaf belongs there.
+
+A systemd-created Docker scope's `memory.high` may be root-owned. Optional narrow
+delegation uses the supplied root-owned helper and sudoers policy:
+
+```sh
+install -d -m 0755 /usr/local/libexec
+install -o root -g root -m 0755 deploy/bobocloud-delegate-memory-high /usr/local/libexec/bobocloud-delegate-memory-high
+visudo -cf deploy/bobocloud-memory-high.sudoers
+install -o root -g root -m 0440 deploy/bobocloud-memory-high.sudoers /etc/sudoers.d/bobocloud-memory-high
+```
+
+Set `BOBOCLOUD_DELEGATE_MEMORY_HIGH=1` in the protected service environment to opt
+in. The helper accepts only a 64-character Docker ID, obtains its running PID,
+and checks the exact systemd scope under the fixed workload slice. It delegates
+only that scope's `memory.high` to `bobocloud`; it cannot write hard budgets,
+move tasks, or access arbitrary paths. Install the helper only in root-owned
+non-writable directories. Without it, writable delegated leaves work directly;
+unavailable leaf controls retain hard-only static reservations.
+
+
+For optional parent PSI event notifications, after starting the slice an
+administrator can delegate only its `memory.pressure` file (not the directory):
+
+```sh
+chown bobocloud:bobocloud /sys/fs/cgroup/bobocloud.slice/bobocloud-workloads.slice/memory.pressure
+chmod 0600 /sys/fs/cgroup/bobocloud.slice/bobocloud-workloads.slice/memory.pressure
+```
+
+This permission lasts for the lifetime of that kernel cgroup and must be
+reapplied if the slice is destroyed/recreated, for example after reboot. An
+administrator-owned provisioning service may apply it after slice startup.
+Missing PSI permission disables only optional PSI notifications; hard budgets,
+charged reservations and synchronous leaf verification remain enforced. Do not
+grant ownership of the whole cgroup or enable root in the application service.

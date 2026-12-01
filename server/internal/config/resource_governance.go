@@ -52,6 +52,8 @@ func (value *ResourceQueueConfig) UnmarshalJSON(data []byte) error {
 // visible to this process (including cgroups); positive capacity fields override
 // individual detected dimensions. Fixed requires explicit scalar capacities.
 type ResourceGovernanceConfig struct {
+	WorkloadCgroupParent    string                           `json:"workload_cgroup_parent"`
+	AdaptiveMemoryEnabled   bool                             `json:"adaptive_memory_enabled"`
 	Mode                    string                           `json:"mode"`
 	SlotCapacity            int64                            `json:"slot_capacity"`
 	CPUCapacityMillicores   int64                            `json:"cpu_capacity_millicores"`
@@ -95,8 +97,9 @@ func DefaultResourceGovernance() ResourceGovernanceConfig {
 		"maintenance": {Weight: 1, MaxWaiting: 0, TimeoutSeconds: 0},
 	}
 	return ResourceGovernanceConfig{
-		Mode:              ResourceGovernanceAuto,
-		CPUReservePercent: 10, MemoryReservePercent: 15, PIDReservePercent: 10,
+		Mode:                  ResourceGovernanceAuto,
+		AdaptiveMemoryEnabled: true,
+		CPUReservePercent:     10, MemoryReservePercent: 15, PIDReservePercent: 10,
 		EphemeralReservePercent: 10, InodeReservePercent: 10,
 		Devices: make(map[string]int64), DeviceReserve: make(map[string]int64),
 		Queue: ResourceQueueConfig{

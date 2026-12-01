@@ -1,6 +1,7 @@
 package dap
 
 import (
+	"bobocloud-server/internal/workloadcgroup"
 	"bufio"
 	"context"
 	"errors"
@@ -357,6 +358,7 @@ func dockerRunArgs(spec LaunchSpec, name string, detached bool) ([]string, error
 		return nil, fmt.Errorf("DAP workspace must be a real directory: %w", err)
 	}
 	args := []string{"run", "--rm"}
+	args = append(args, workloadcgroup.DockerArgs()...)
 	if detached {
 		args = append(args, "-d")
 	} else {

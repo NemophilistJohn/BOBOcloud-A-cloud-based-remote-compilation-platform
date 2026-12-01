@@ -1,8 +1,10 @@
 package lsp
 
 import (
+	"bobocloud-server/internal/workloadcgroup"
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +19,8 @@ import (
 
 	"bobocloud-server/internal/dockerstart"
 	"bobocloud-server/internal/metrics"
+	"bobocloud-server/internal/resourcecontrol"
+	"bobocloud-server/internal/runtimememory"
 	"bobocloud-server/internal/safefile"
 )
 
@@ -73,6 +77,7 @@ type dockerProcess struct {
 	name        string
 	removal     dockerContainerRemoval
 	releaseOnce sync.Once
+	memoryStop  func()
 	release     func()
 }
 
@@ -174,6 +179,9 @@ func (p *dockerProcess) Wait() error {
 	// Confirm the container is gone before waiting on the attached Docker CLI.
 	// A transient `docker rm` failure must not leave Wait blocked behind the
 	// very container whose removal retry would otherwise run only afterwards.
+	if p.memoryStop != nil {
+		p.memoryStop()
+	}
 	p.removal.wait(p.name)
 	killErr := p.Process.Kill()
 	if errors.Is(killErr, os.ErrProcessDone) {
@@ -185,6 +193,9 @@ func (p *dockerProcess) Wait() error {
 }
 
 func (p *dockerProcess) Kill() error {
+	if p.memoryStop != nil {
+		p.memoryStop()
+	}
 	removalErr := p.removal.try(p.name)
 	if removalErr != nil {
 		// Keep a remover alive even if the attached Docker CLI or analyzer does
@@ -367,6 +378,7 @@ func (starter ExecStarter) startDockerProcess(ctx context.Context, spec LaunchSp
 	}()
 	containerWorkspace := dockerWorkspaceRoot(spec.LanguageID)
 	args := []string{"run", "--rm", "-i", "--name", name, "--label", "bobocloud.lsp=true", "--label", "bobocloud.lsp.session=" + spec.SessionID, "--label", "bobocloud.lsp.user=" + safeLabel(spec.UserID), "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", "-v", workspace + ":" + containerWorkspace + ":ro", "-v", cache + ":/analysis-cache:rw", "-w", containerWorkspace}
+	args = append(args, workloadcgroup.DockerArgs()...)
 	if identity := containerUser(); identity != "" {
 		args = append(args, "--user", identity)
 	}
@@ -380,6 +392,16 @@ func (starter ExecStarter) startDockerProcess(ctx context.Context, spec LaunchSp
 		}
 		args = append(args, "-v", hostPath+":"+mount.ContainerPath+":ro")
 	}
+	if lease := resourcecontrol.MemoryLeaseFromContext(ctx); lease != nil {
+		if lease.InitialMemoryBytes() <= 0 {
+			return nil, fmt.Errorf("invalid lease memory limit")
+		}
+		spec.MemoryLimit = strconv.FormatInt(lease.InitialMemoryBytes(), 10)
+	}
+	if resourcecontrol.MemoryLeaseFromContext(ctx) != nil {
+		// Keep exit state until the lease records OOM; managed cleanup removes it.
+		args = append(args[:1], args[2:]...)
+	}
 	if spec.MemoryLimit != "" {
 		args = append(args, "--memory", spec.MemoryLimit, "--memory-swap", spec.MemoryLimit)
 	}
@@ -389,7 +411,23 @@ func (starter ExecStarter) startDockerProcess(ctx context.Context, spec LaunchSp
 	for key, value := range commandEnvironment(spec, true) {
 		args = append(args, "-e", key+"="+value)
 	}
-	args = append(args, image)
+	gated := workloadcgroup.Enabled() && resourcecontrol.MemoryLeaseFromContext(ctx) != nil && resourcecontrol.MemoryLeaseFromContext(ctx).InitialHighBytes() > 0
+	if gated {
+		// Preserve the image ENTRYPOINT even though the shell gate temporarily
+		// becomes PID 1. Explicit analyzer arguments replace only image CMD.
+		raw, inspectErr := runtimememory.DockerCommand(ctx, "image", "inspect", "--format", "{{json .Config.Entrypoint}}", image)
+		if inspectErr != nil {
+			return nil, fmt.Errorf("inspect LSP image entrypoint: %w", inspectErr)
+		}
+		var entrypoint []string
+		if jsonErr := json.Unmarshal(raw, &entrypoint); jsonErr != nil {
+			return nil, fmt.Errorf("decode LSP image entrypoint: %w", jsonErr)
+		}
+		command = append(entrypoint, command...)
+		args = append(args, "--entrypoint", "/bin/sh", image, "-c", "while [ ! -e /tmp/.bobocloud-memory-ready ]; do sleep 0.01; done; exec \"$@\"", "bobocloud-memory-gate")
+	} else {
+		args = append(args, image)
+	}
 	args = append(args, command...)
 	releaseStart, err := starter.StartLimiter.Acquire(ctx)
 	if err != nil {
@@ -410,6 +448,22 @@ func (starter ExecStarter) startDockerProcess(ctx context.Context, spec LaunchSp
 		_ = managed.Kill()
 		go func() { _ = managed.Wait() }()
 		return nil, err
+	}
+	if lease := resourcecontrol.MemoryLeaseFromContext(ctx); lease != nil {
+		stop, monitorErr := runtimememory.StartChecked(name, lease, nil)
+		if monitorErr != nil {
+			_ = managed.Kill()
+			go func() { _ = managed.Wait() }()
+			return nil, monitorErr
+		}
+		managed.memoryStop = stop
+		if gated {
+			if out, gateErr := runtimememory.DockerCommand(ctx, "exec", name, "/bin/sh", "-c", "touch /tmp/.bobocloud-memory-ready"); gateErr != nil {
+				_ = managed.Kill()
+				go func() { _ = managed.Wait() }()
+				return nil, fmt.Errorf("release LSP memory gate: %w: %s", gateErr, out)
+			}
+		}
 	}
 	return managed, nil
 }

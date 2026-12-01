@@ -1,0 +1,6 @@
+run,high_mib,max_mib,peak_mib,high_events,oom_kill,outcome
+1,48.0,512.0,86.1,1,0,success
+60,86.3,129.4,86.2,0,0,success
+61,86.3,129.4,86.1,0,0,success_after_restart
+62,86.3,129.4,129.4,1,1,oom_rebound_trigger
+63,194.1,512.0,406.7,1,0,success_after_rebound
