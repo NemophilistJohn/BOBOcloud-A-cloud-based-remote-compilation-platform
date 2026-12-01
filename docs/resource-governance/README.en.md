@@ -56,3 +56,5 @@ python docs/resource-governance/plot_benchmarks.py
 
 The complete request/event traces remain in the local experiment archive under `output/backend-ab-20261201/` and `output/reverse-v321/`. They are intentionally not copied into the repository because the request traces include high-cardinality session and cgroup identifiers.
 
+
+The older server ran first and page caches were retained. C++ timing includes cache and run-order effects. The 63-run series used the integration build before the final page-alignment and PSI changes.

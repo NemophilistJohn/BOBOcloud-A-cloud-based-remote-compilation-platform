@@ -71,18 +71,18 @@ def render(language):
     ax.grid(axis="y", alpha=0.25)
     ax.legend(frameon=False, title="Server" if not zh else "服务端")
 
-    memory = load_rows("memory-learning.csv")
+    memory = load_rows("reverse-correction.csv")
     ax = axes[1, 0]
-    runs = [row["run"] for row in memory]
-    ax.plot(runs, [float(row["high_mib"]) for row in memory], marker="o", label="memory.high")
-    ax.plot(runs, [float(row["max_mib"]) for row in memory], marker="o", label="memory.max")
-    ax.plot(runs, [float(row["peak_mib"]) for row in memory], marker="o", label="peak")
+    runs = [int(row["run"]) for row in memory]
+    ax.plot(runs, [int(row["high_bytes"]) / 2**20 for row in memory], marker="o", label="memory.high")
+    ax.plot(runs, [int(row["hard_bytes"]) / 2**20 for row in memory], marker="o", label="memory.max")
+    ax.plot(runs, [int(row["peak_bytes"]) / 2**20 for row in memory], marker="o", label="峰值" if zh else "Peak")
     ax.set_title("3.2.1 reverse correction" if not zh else "3.2.1 反向纠错")
     ax.set_xlabel("Run" if not zh else "运行序号")
     ax.set_ylabel("MiB")
     ax.grid(alpha=0.25)
     ax.legend(frameon=False)
-    ax.annotate("OOM -> ceiling restored" if not zh else "OOM 后恢复配置上限", xy=("63", 512), xytext=("61", 430), arrowprops={"arrowstyle": "->", "color": "#bb3e03"}, color="#bb3e03", fontsize=9)
+    ax.annotate("OOM -> ceiling restored" if not zh else "OOM 后恢复配置上限", xy=(63, 512), xytext=(28, 390), arrowprops={"arrowstyle": "->", "color": "#bb3e03"}, color="#bb3e03", fontsize=9)
 
     ax = axes[1, 1]
     policy_rows = load_rows("policy-comparison.csv")
